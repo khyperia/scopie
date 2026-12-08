@@ -105,15 +105,17 @@ internal static class Ext
 
     public delegate bool TryParse<T>(string s, CultureInfo c, out T res);
 
-    public static StackPanel ParsedInput(string buttonName, Action<int> onSet) => ParsedInput(buttonName, int.TryParse, onSet);
-    public static StackPanel ParsedInput(string buttonName, Action<uint> onSet) => ParsedInput(buttonName, uint.TryParse, onSet);
-    public static StackPanel ParsedInput(string buttonName, Action<float> onSet) => ParsedInput(buttonName, float.TryParse, onSet);
-    public static StackPanel ParsedInput(string buttonName, Action<double> onSet) => ParsedInput(buttonName, double.TryParse, onSet);
+    public static StackPanel ParsedInput(string buttonName, Action<int> onSet, string? placeholder = null) => ParsedInput(buttonName, int.TryParse, onSet, placeholder);
+    public static StackPanel ParsedInput(string buttonName, Action<uint> onSet, string? placeholder = null) => ParsedInput(buttonName, uint.TryParse, onSet, placeholder);
+    public static StackPanel ParsedInput(string buttonName, Action<float> onSet, string? placeholder = null) => ParsedInput(buttonName, float.TryParse, onSet, placeholder);
+    public static StackPanel ParsedInput(string buttonName, Action<double> onSet, string? placeholder = null) => ParsedInput(buttonName, double.TryParse, onSet, placeholder);
 
-    private static StackPanel ParsedInput<T>(string buttonName, TryParse<T> parse, Action<T> onSet)
+    private static StackPanel ParsedInput<T>(string buttonName, TryParse<T> parse, Action<T> onSet, string? placeholder)
     {
         var text = new TextBox();
         var button = new Button { Content = buttonName };
+        if (placeholder is { } pl)
+            text.PlaceholderText = pl;
         text.TextChanged += TextChanged;
         button.Click += (_, _) =>
         {
@@ -138,15 +140,20 @@ internal static class Ext
         }
     }
 
-    public static StackPanel DoubleAngleInput(string buttonName, Func<Angle, Angle, Task> onSet) => DoubleParsedInputAsync(buttonName, Angle.TryParse, onSet);
-    public static StackPanel DoubleNumberInput(string buttonName, Func<double, double, Task> onSet) => DoubleParsedInputAsync(buttonName, double.TryParse, onSet);
+    public static StackPanel DoubleAngleInput(string buttonName, Func<Angle, Angle, Task> onSet, (string, string)? placeholder = null) => DoubleParsedInputAsync(buttonName, Angle.TryParse, onSet, placeholder);
+    public static StackPanel DoubleNumberInput(string buttonName, Func<double, double, Task> onSet, (string, string)? placeholder = null) => DoubleParsedInputAsync(buttonName, double.TryParse, onSet, placeholder);
 
-    private static StackPanel DoubleParsedInputAsync<T>(string buttonName, TryParse<T> parse, Func<T, T, Task> onSet)
+    private static StackPanel DoubleParsedInputAsync<T>(string buttonName, TryParse<T> parse, Func<T, T, Task> onSet, (string, string)? placeholder)
     {
         var first = new TextBox();
         var second = new TextBox();
         var button = new Button { Content = buttonName };
         var reentrant = false;
+        if (placeholder is var (pl1, pl2))
+        {
+            first.PlaceholderText = pl1;
+            second.PlaceholderText = pl2;
+        }
         first.TextChanged += TextChanged;
         second.TextChanged += TextChanged;
         button.Click += (_, _) =>
@@ -285,6 +292,39 @@ internal static class Ext
     internal struct SemaphoreDisposer(SemaphoreSlim semaphore) : IDisposable
     {
         public readonly void Dispose() => semaphore.Release();
+    }
+
+    private static double GreenwichSiderealTime(DateTime utcNow)
+    {
+        const int daysPer100Years = 36524;
+        const long ticksPerDay = 864000000000L;
+        // 12 hours ahead of specified epoch, because the algorithm expects the julian date to end in 0.5, not 0.0,
+        // so do the subtraction from 12 hours ahead then add 0.5 days
+        var epoch = new DateTime(2000, 1, 2, 0, 0, 0);
+        var tickDiff = utcNow.Ticks - epoch.Ticks;
+        var wholeDays = Math.DivRem(tickDiff, ticksPerDay, out var remainder);
+        var julianOffsetFromEpoch = wholeDays + 0.5;
+        var centuries = tickDiff / (double)(ticksPerDay * daysPer100Years);
+        var result = 6.697374558 +
+                     0.06570982439425051 * julianOffsetFromEpoch +
+                     24.0 / ticksPerDay * 1.002737909 * remainder +
+                     0.000025862 * (centuries * centuries);
+        return Mod(result, 24);
+    }
+
+    private static Angle LocalSiderealTime(DateTime utcNow, Angle longitude) =>
+        Angle.FromHours(Mod(GreenwichSiderealTime(utcNow) + longitude.Degrees / 15, 24));
+
+    public static (Angle az, Angle alt) RaDecToAzAlt(DateTime utcNow, Angle lat, Angle lon, Angle ra, Angle dec)
+    {
+        var localSiderealTime = LocalSiderealTime(utcNow, lon);
+        var hourAngle = localSiderealTime - ra;
+        var (haSin, haCos) = hourAngle.SinCos();
+        var (latSin, latCos) = lat.SinCos();
+        var (decSin, decCos) = dec.SinCos();
+        var az = Math.Atan2(-haSin * decCos, latCos * decSin - latSin * decCos * haCos);
+        var alt = Math.Asin(decSin * latSin + decCos * latCos * haCos);
+        return (Angle.FromRadians(az), Angle.FromRadians(alt));
     }
 }
 

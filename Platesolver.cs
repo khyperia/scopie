@@ -14,6 +14,7 @@ internal sealed class Platesolver
 {
     private readonly Solver _solver;
     private readonly TextBlock _results;
+    private readonly TextBlock _resultsAzAlt;
     private readonly StackPanel _copy;
     private (Angle ra, Angle dec)? _coords;
 
@@ -34,6 +35,8 @@ internal sealed class Platesolver
         stackPanel.Children.Add(platesolve);
         _results = new TextBlock { Text = "[platesolve results]", IsVisible = false };
         stackPanel.Children.Add(_results);
+        _resultsAzAlt = new TextBlock { Text = "[platesolve alt/az]", IsVisible = false };
+        stackPanel.Children.Add(_resultsAzAlt);
         var copy = new Button { Content = "copy" };
         copy.Click += (_, _) =>
         {
@@ -121,10 +124,35 @@ internal sealed class Platesolver
             var center = solution.PlateCenter;
             var ra = Angle.FromDegrees(center.Ra);
             var dec = Angle.FromDegrees(center.Dec);
-            _results.Text = $"result: {ra.FormatHours()} - {dec.FormatDegrees()}";
+            _results.Text = $"result: {ra.FormatHours()}, {dec.FormatDegrees()}";
             _results.IsVisible = true;
             _coords = (ra, dec);
             _copy.IsVisible = true;
+        }
+    }
+
+    public void Update(DateTime utcNow, Angle lat, Angle lon)
+    {
+        if (_coords is var (ra, dec))
+        {
+            var (az, alt) = Ext.RaDecToAzAlt(utcNow, lat, lon, ra, dec);
+            if (dec.Degrees > 85)
+            {
+                var offAz = -az;
+                var offAlt = lat - alt;
+                _resultsAzAlt.Text = $"plate az/alt: {az.FormatDegrees()}, {alt.FormatDegrees()}\nmove: {offAz.FormatDegrees()}, {offAlt.FormatDegrees()}";
+                _resultsAzAlt.IsVisible = true;
+            }
+            else
+            {
+                _resultsAzAlt.Text = $"plate az/alt: {az.FormatDegrees()}, {alt.FormatDegrees()}";
+                _resultsAzAlt.IsVisible = true;
+            }
+        }
+        else
+        {
+            _resultsAzAlt.Text = "failed to platesolve";
+            _resultsAzAlt.IsVisible = false;
         }
     }
 }

@@ -45,6 +45,7 @@ internal sealed class Mount : IDisposable
         var aligned = new TextBlock();
         var tentativeNewPlatesolveOffset = new TextBlock();
         var platesolvePositionToTrueMountPosition = new TextBlock();
+        var unadjustedMountAzAltOffset = new TextBlock();
         var slewOffset = new TextBlock();
 
         SetSlewOffset(new Angle(0), new Angle(0));
@@ -126,6 +127,7 @@ internal sealed class Mount : IDisposable
 
         var platesolver = new Platesolver(stackPanel, () => _currentlyDisplaying?.Camera.Current);
 
+        stackPanel.Children.Add(unadjustedMountAzAltOffset);
         stackPanel.Children.Add(tentativeNewPlatesolveOffset);
         stackPanel.Children.Add(Button("use platesolve as slew offset", () => Try(PlatesolveToSlewOffset())));
 
@@ -169,6 +171,8 @@ internal sealed class Mount : IDisposable
 
             Dispatcher.UIThread.Post(() =>
             {
+                var utcNow = DateTime.UtcNow;
+                platesolver.Update(utcNow, lat, lon);
                 getRaDec.Text = $"ra/dec: {ra.FormatHours()} {dec.FormatDegrees()}";
                 getRaDecOffset.Text = $"ra/dec: {(ra - _slewOffset.ra).FormatHours()} {(dec - _slewOffset.dec).FormatDegrees()} (offset)";
                 getAzAlt.Text = $"az/alt: {az.FormatDegrees()} {alt.FormatDegrees()}";
@@ -186,6 +190,12 @@ internal sealed class Mount : IDisposable
                     var raOff = (ra - platesolveRa).Wrapped180;
                     var decOff = (dec - platesolveDec).Wrapped180;
                     tentativeNewPlatesolveOffset.Text = $"tentative new platesolve offset: {raOff.FormatHours()} {decOff.FormatDegrees()}";
+
+                    var (mountAz, mountAlt) = RaDecToAzAlt(utcNow, lat, lon, ra, dec);
+                    var (plateAz, plateAlt) = RaDecToAzAlt(utcNow, lat, lon, platesolveRa, platesolveDec);
+                    var azOff = (mountAz - plateAz).Wrapped180;
+                    var altOff = (mountAlt - plateAlt).Wrapped180;
+                    unadjustedMountAzAltOffset.Text = $"unadj az/alt offset: {azOff.FormatHours()} {altOff.FormatDegrees()}";
                 }
             });
 
@@ -558,6 +568,9 @@ internal readonly partial struct Angle(double value)
     public static Angle FromHours(double value) => new(value / 24.0);
     private double Hours => value * 24.0;
 
+    public double Radians => value * Math.Tau;
+    public static Angle FromRadians(double value) => new(value / Math.Tau);
+
     public (bool, uint, uint, uint, double) Dms => ValueToXms(Degrees);
     private (bool, uint, uint, uint, double) Hms => ValueToXms(Hours);
 
@@ -585,6 +598,7 @@ internal readonly partial struct Angle(double value)
 
     public static Angle operator +(Angle left, Angle right) => new(left.Value + right.Value);
     public static Angle operator -(Angle left, Angle right) => new(left.Value - right.Value);
+    public static Angle operator -(Angle value) => new(-value.Value);
 
     public string FormatDegrees()
     {
@@ -639,6 +653,10 @@ internal readonly partial struct Angle(double value)
         med = (byte)(i >> 8);
         low = (byte)i;
     }
+
+    internal double Sin() => Math.Sin(Radians);
+    internal double Cos() => Math.Cos(Radians);
+    internal (double Sin, double Cos) SinCos() => Math.SinCos(Radians);
 }
 
 internal readonly struct MountTime(byte hour, byte minute, byte second, byte month, byte day, byte year, sbyte timeZoneOffset, bool dst)

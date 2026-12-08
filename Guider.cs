@@ -280,12 +280,12 @@ internal sealed class Guider : IDisposable
         }));
 
         stackPanel.Children.Add(_semaphoreStatus);
-        stackPanel.Children.Add(ParsedInput("Autoscan", Autoscan));
+        stackPanel.Children.Add(ParsedInput("Autoscan", Autoscan, "nr stars"));
         stackPanel.Children.Add(FailableToggle("Reference frame", SetReferenceFrame));
         stackPanel.Children.Add(_guidingEnabled);
         stackPanel.Children.Add(new TextBlock { Text = "rate(arcsec/sec), time(sec)" });
-        stackPanel.Children.Add(DoubleNumberInput("VSlew RA", (rate, time) => DoVariableSlew(true, rate, time)));
-        stackPanel.Children.Add(DoubleNumberInput("VSlew Dec", (rate, time) => DoVariableSlew(false, rate, time)));
+        stackPanel.Children.Add(DoubleNumberInput("VSlew RA", (rate, time) => DoVariableSlew(true, rate, time), ("arcsec/sec", "sec")));
+        stackPanel.Children.Add(DoubleNumberInput("VSlew Dec", (rate, time) => DoVariableSlew(false, rate, time), ("arcsec/sec", "sec")));
         stackPanel.Children.Add(_currentPixelOffsetLabel);
         stackPanel.Children.Add(_currentSkyOffsetLabel);
         /*
