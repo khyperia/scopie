@@ -13,12 +13,11 @@ namespace Scopie;
 
 internal sealed class GuiderSettings
 {
-    public uint AutodetectExclusionZone = 100;
-    public double AutodetectMaximumBrightnessPercent = 0.9;
-    public double TrackedStarSearchRadius = 50;
-    public double TrackedStarMaxShiftDistance = 37.5;
-    public uint TrackedStarParabolaFitRadius = 6;
-    public double TrackedStarSigmaRejection = 50;
+    public double MaximumBrightnessPercent = 0.9;
+    public double TrackedStarSearchRadius = 20;
+    public double TrackedStarMaxShiftDistance = 10;
+    public uint TrackedStarParabolaFitRadius = 2;
+    public double TrackedStarSigmaRejection = 5;
 }
 
 internal sealed class TrackedStar(GuiderSettings guiderSettings, double initialX, double initialY)
@@ -27,18 +26,26 @@ internal sealed class TrackedStar(GuiderSettings guiderSettings, double initialX
     public double X = initialX;
     public double Y = initialY;
 
+    public (uint minX, uint maxX, uint minY, uint maxY) ParabolaBox;
+
     public bool Update(DeviceImage imageGeneric, [MaybeNullWhen(true)] out string failureReason, out double sigma)
     {
         if (imageGeneric is not DeviceImage<ushort> image)
             throw new Exception("TrackedStar only operates on ushort images");
         MaxSearchBox(image, X, Y, _guiderSettings.TrackedStarSearchRadius, out var maxPoint, out var edgeStats);
-        sigma = MinSigma(image, maxPoint.x, maxPoint.y, edgeStats.Mean, edgeStats.Stdev, 1);
+        var brightPercent = (double)image[maxPoint.x, maxPoint.y] / ushort.MaxValue;
+        var peak = FitParabola(image, maxPoint.x, maxPoint.y, _guiderSettings.TrackedStarParabolaFitRadius);
+        sigma = (peak.peakValue - edgeStats.Mean) / edgeStats.Stdev;
+        if (brightPercent > _guiderSettings.MaximumBrightnessPercent)
+        {
+            failureReason = $"too bright ({brightPercent * 100:F1}%)";
+            return false;
+        }
         if (sigma < _guiderSettings.TrackedStarSigmaRejection)
         {
             failureReason = $"bad sigma ({sigma:F2})";
             return false;
         }
-        var peak = FitParabola(image, maxPoint.x, maxPoint.y, _guiderSettings.TrackedStarParabolaFitRadius);
         var fitParabolaDistance = Dist(maxPoint.x, maxPoint.y, peak.x, peak.y);
         if (fitParabolaDistance > _guiderSettings.TrackedStarParabolaFitRadius)
         {
@@ -67,7 +74,7 @@ internal sealed class TrackedStar(GuiderSettings guiderSettings, double initialX
 
     private static void MaxSearchBox(DeviceImage<ushort> image, double guessX, double guessY, double searchRadius, out (uint x, uint y) coords, out MeanStdev edge)
     {
-        var searchBox = Box(image.Width, image.Height, guessX, guessY, searchRadius);
+        var searchBox = BoxDouble(image.Width, image.Height, guessX, guessY, searchRadius);
         edge = new MeanStdev();
         var value = ushort.MinValue;
         coords = (0, 0);
@@ -88,9 +95,9 @@ internal sealed class TrackedStar(GuiderSettings guiderSettings, double initialX
     }
 
     // for debug viz
-    public (uint minX, uint maxX, uint minY, uint maxY) SearchBox(uint width, uint height) => Box(width, height, X, Y, _guiderSettings.TrackedStarSearchRadius);
+    public (uint minX, uint maxX, uint minY, uint maxY) SearchBox(uint width, uint height) => BoxDouble(width, height, X, Y, _guiderSettings.TrackedStarSearchRadius);
 
-    private static (uint minX, uint maxX, uint minY, uint maxY) Box(uint width, uint height, double centerX, double centerY, double radius)
+    private static (uint minX, uint maxX, uint minY, uint maxY) BoxDouble(uint width, uint height, double centerX, double centerY, double radius)
     {
         return (
             ClampDouble(centerX - radius, width),
@@ -108,40 +115,39 @@ internal sealed class TrackedStar(GuiderSettings guiderSettings, double initialX
         }
     }
 
-    private static double MinSigma(DeviceImage<ushort> image, uint centerX, uint centerY, double mean, double stdev, uint radius)
+    private static (uint minX, uint maxX, uint minY, uint maxY) BoxInt(uint width, uint height, uint centerX, uint centerY, uint radius)
     {
-        var minX = Clamp(centerX, true, radius, image.Width);
-        var maxX = Clamp(centerX, false, radius, image.Width);
-        var minY = Clamp(centerY, true, radius, image.Height);
-        var maxY = Clamp(centerY, false, radius, image.Height);
+        return (
+            ClampInt(centerX, true, radius, width),
+            ClampInt(centerX, false, radius, width),
+            ClampInt(centerY, true, radius, height),
+            ClampInt(centerY, false, radius, height)
+        );
 
-        var min = double.MaxValue;
-        for (var y = minY; y < maxY; y++)
+        static uint ClampInt(uint center, bool sub, uint radius, uint size)
         {
-            for (var x = minX; x < maxX; x++)
+            if (sub)
             {
-                var v = image[x, y];
-                var sigma = (v - mean) / stdev;
-                min = Math.Min(min, sigma);
+                if (center < radius)
+                    return 0;
+                return center - radius;
             }
+            var v = center + radius + 1;
+            return v > size ? size : v;
         }
-        return min;
     }
 
-    private static (double x, double y) FitParabola(DeviceImage<ushort> image, uint centerX, uint centerY, uint radius)
+    private (double x, double y, double peakValue) FitParabola(DeviceImage<ushort> image, uint centerX, uint centerY, uint radius)
     {
-        var minX = Clamp(centerX, true, radius, image.Width);
-        var maxX = Clamp(centerX, false, radius, image.Width);
-        var minY = Clamp(centerY, true, radius, image.Height);
-        var maxY = Clamp(centerY, false, radius, image.Height);
-
-        var rows = (maxX - minX) * (maxY - minY);
+        var box = BoxInt(image.Width, image.Height, centerX, centerY, radius);
+        ParabolaBox = box;
+        var rows = (box.maxX - box.minX) * (box.maxY - box.minY);
         var matrix = CreateMatrix.Dense((int)rows, 4, new double[rows * 4]);
         var vector = CreateVector.Dense(new double[rows]);
         var rowIndex = 0;
-        for (var y = minY; y < maxY; y++)
+        for (var y = box.minY; y < box.maxY; y++)
         {
-            for (var x = minX; x < maxX; x++)
+            for (var x = box.minX; x < box.maxX; x++)
             {
                 var v = image[x, y];
                 var dx = (double)x - centerX;
@@ -154,32 +160,22 @@ internal sealed class TrackedStar(GuiderSettings guiderSettings, double initialX
                 rowIndex++;
             }
         }
+        // [x, y, -(x^2+y^2), 1] * result = [value]
         var result = matrix.PseudoInverse() * vector;
         var val_2ac = result[0];
         var val_2ad = result[1];
         var val_a = result[2];
+        var val_off = result[3];
         var c = val_2ac / (2.0 * val_a);
         var d = val_2ad / (2.0 * val_a);
-        return (centerX + c, centerY + d);
-    }
-
-    private static uint Clamp(uint center, bool sub, uint radius, uint size)
-    {
-        if (sub)
-        {
-            if (center < radius)
-                return 0;
-            return center - radius;
-        }
-        var v = center + radius;
-        return v > size ? size : v;
+        var peakValue = c * val_2ac + d * val_2ad + -(c * c + d * d) * val_a + val_off;
+        return (centerX + c, centerY + d, peakValue);
     }
 }
 
 internal sealed class TrackedStarUi
 {
-    private readonly StackPanel _stackPanel;
-    private readonly TextBlock _mainText;
+    private readonly List<TextBlock> _textBlocks = [];
     public readonly TrackedStar TrackedStar;
 
     public (double x, double y)? ReferencePosition;
@@ -188,23 +184,51 @@ internal sealed class TrackedStarUi
     public string? FailureReason;
     public double Sigma;
 
-    public Control Control => _stackPanel;
-
     public TrackedStarUi(TrackedStar trackedStar)
     {
         TrackedStar = trackedStar;
         // TODO: Add way to update the guess of tracked stars
         // TODO: Button to temp disable
         // TODO: Button to re-enable?
-        _stackPanel = new StackPanel();
-        _stackPanel.Children.Add(_mainText = new());
+    }
+
+    public void AddToGrid(Grid grid)
+    {
+        while (grid.ColumnDefinitions.Count < 6)
+            grid.ColumnDefinitions.Add(new());
+        int row = grid.Children.Count > 0 ? grid.Children.Max(Grid.GetRow) + 1 : 0;
+        for (int i = 0; i < 6; i++)
+        {
+            var text = new TextBlock();
+            Grid.SetRow(text, row);
+            Grid.SetColumn(text, i);
+            _textBlocks.Add(text);
+        }
+        UpdateMainThread();
+        grid.RowDefinitions.Add(new());
+        grid.Children.AddRange(_textBlocks);
+    }
+
+    public void RemoveFromGrid(Grid grid)
+    {
+        if (_textBlocks.Count == 0)
+            return;
+        var row = Grid.GetRow(_textBlocks[0]);
+        grid.Children.RemoveAll(_textBlocks);
+        grid.RowDefinitions.RemoveAt(grid.RowDefinitions.Count - 1);
+        _textBlocks.Clear();
+        foreach (var c in grid.Children)
+        {
+            var cur = Grid.GetRow(c);
+            if (cur > row)
+                Grid.SetRow(c, cur - 1);
+        }
     }
 
     public static bool TryCreate(GuiderSettings guiderSettings, DeviceImage image, double x, double y, [MaybeNullWhen(false)] out TrackedStarUi trackedStar, [MaybeNullWhen(true)] out string failureReason)
     {
         trackedStar = new TrackedStarUi(new TrackedStar(guiderSettings, x, y));
         trackedStar.UpdateThreaded(image);
-        trackedStar.UpdateMainThread();
         failureReason = trackedStar.FailureReason;
         return trackedStar.MostRecentIsValid;
     }
@@ -217,7 +241,29 @@ internal sealed class TrackedStarUi
 
     public void UpdateMainThread()
     {
-        _mainText.Text = Description;
+        if (_textBlocks.Count == 0)
+            return;
+        _textBlocks[0].Text = $"{TrackedStar.X:F2}";
+        _textBlocks[1].Text = $"{TrackedStar.Y:F2}";
+        _textBlocks[2].Text = $"{Sigma:F1}σ";
+        if (OffsetToReference is { x: var refX, y: var refY })
+        {
+            _textBlocks[3].Text = $"{refX:F2}";
+            _textBlocks[4].Text = $"{refY:F2}";
+        }
+        else
+        {
+            _textBlocks[3].Text = $"???";
+            _textBlocks[4].Text = $"???";
+        }
+        if (!MostRecentIsValid)
+        {
+            _textBlocks[5].Text = FailureReason;
+        }
+        else
+        {
+            _textBlocks[5].Text = "";
+        }
     }
 
     public (double x, double y)? OffsetToReference =>
@@ -251,7 +297,7 @@ internal sealed class Guider : IDisposable
     private readonly TextBlock _calibrationDecLabel = new() { Text = "Dec: uncalibrated" };
     private readonly TextBlock _calibrationMatrixLabel = new() { Text = "Calibration matrix" };
     public readonly GuiderSettings GuiderSettings = new();
-    private readonly StackPanel _starListPanel = new();
+    private readonly Grid _starListPanel = new() { ColumnSpacing = 5 };
     private readonly ToggleSwitch _addStarToggle = new() { OnContent = "Click to add star", OffContent = "Add star" };
     private readonly ToggleSwitch _removeStarToggle = new() { OnContent = "Click to remove star", OffContent = "Remove star" };
     private GuiderOverlay? _guiderOverlay;
@@ -281,7 +327,7 @@ internal sealed class Guider : IDisposable
 
         stackPanel.Children.Add(_semaphoreStatus);
         stackPanel.Children.Add(ParsedInput("Autoscan", Autoscan, "nr stars"));
-        stackPanel.Children.Add(FailableToggle("Reference frame", SetReferenceFrame));
+        stackPanel.Children.Add(Toggle("Reference frame", SetReferenceFrame));
         stackPanel.Children.Add(_guidingEnabled);
         stackPanel.Children.Add(new TextBlock { Text = "rate(arcsec/sec), time(sec)" });
         stackPanel.Children.Add(DoubleNumberInput("VSlew RA", (rate, time) => DoVariableSlew(true, rate, time), ("arcsec/sec", "sec")));
@@ -313,18 +359,20 @@ internal sealed class Guider : IDisposable
             {
                 field.SetValue(GuiderSettings, t);
                 tb.Text = $"{t}";
+                Redraw();
             }
         }
         stackPanel.Children.Add(_starListPanel);
         stackPanel.Children.Add(_addStarToggle);
         stackPanel.Children.Add(_removeStarToggle);
+        stackPanel.Children.Add(Button("Remove failing", RemoveFailing));
 
         _dockPanel.LastChildFill = true;
         _dockPanel.Children.Clear();
         var scrollViewer = new ScrollViewer { Content = stackPanel, [DockPanel.DockProperty] = Dock.Left };
         _dockPanel.Children.Add(scrollViewer);
 
-        OnNewOffsetFeed(new(0, 0));
+        Redraw();
 
         return Tab("Guider", _dockPanel);
     }
@@ -431,34 +479,20 @@ internal sealed class Guider : IDisposable
     //     }
     // }
 
-    private bool SetReferenceFrame(bool enabled)
+    private void SetReferenceFrame(bool enabled)
     {
+        _currentOffset = default;
         if (enabled)
         {
             foreach (var star in TrackedStars)
-            {
-                if (!star.MostRecentIsValid)
-                {
-                    Clear();
-                    return false;
-                }
-            }
-            foreach (var star in TrackedStars)
-            {
                 star.ReferencePosition = (star.TrackedStar.X, star.TrackedStar.Y);
-            }
-            RedrawOverlay();
-            return true;
         }
-        Clear();
-        return false;
-
-        void Clear()
+        else
         {
             foreach (var star in TrackedStars)
                 star.ReferencePosition = null;
-            RedrawOverlay();
         }
+        Redraw();
     }
 
     private void Autoscan(int numberOfStars)
@@ -470,66 +504,41 @@ internal sealed class Guider : IDisposable
     private void Autoscan(DeviceImage<ushort> image, int numberOfStars)
     {
         foreach (var star in TrackedStars)
-            _starListPanel.Children.Remove(star.Control);
+            star.RemoveFromGrid(_starListPanel);
         TrackedStars.Clear();
 
-        Console.WriteLine("Beginning processing");
-        var buf = image.Data;
-        var copy = new ushort[buf.Length];
-        Array.Copy(buf, copy, buf.Length);
-        Console.WriteLine("Done copy");
-        var indices = new uint[buf.Length];
-        for (var i = 0u; i < indices.Length; i++)
-            indices[i] = i;
-        // TODO: Sorting takes ages, make async?
-        Console.WriteLine("Now sorting");
-        Array.Sort(copy, indices);
-        Console.WriteLine("Now considering stars");
+        var step = Math.Max((int)GuiderSettings.TrackedStarMaxShiftDistance, 4);
+        List<TrackedStarUi> stars = [];
+        for (int y = 0; y < image.Height; y += step)
+            for (int x = 0; x < image.Width; x += step)
+                if (TrackedStarUi.TryCreate(GuiderSettings, image, x, y, out var result, out var failureReason))
+                    if (stars.All(s => s.TrackedStar.ParabolaBox != result.TrackedStar.ParabolaBox))
+                        stars.Add(result);
+        Console.WriteLine(stars[0].Sigma);
+        stars.Sort((l, r) => r.Sigma.CompareTo(l.Sigma));
+        if (stars.Count > numberOfStars)
+            stars.RemoveRange(numberOfStars, stars.Count - numberOfStars);
 
-        List<(uint, uint)> alreadyConsidered = [];
-
-        for (var i = copy.Length - 1; i >= copy.Length - 10000; i--)
+        foreach (var star in stars)
         {
-            var value = copy[i];
-            var index = indices[i];
-            var x = index % image.Width;
-            var y = index / image.Width;
-            var reject = value > ushort.MaxValue * GuiderSettings.AutodetectMaximumBrightnessPercent || Reject(x, y);
-            alreadyConsidered.Add((x, y));
-            if (reject)
-                continue;
-            TryAddStarAt(image, x, y);
-            if (TrackedStars.Count >= numberOfStars)
-                break;
+            TrackedStars.Add(star);
+            star.AddToGrid(_starListPanel);
         }
-
-        bool Reject(uint x, uint y)
-        {
-            foreach (var (ex, ey) in alreadyConsidered)
-            {
-                if (S(x, ex) + S(y, ey) < GuiderSettings.AutodetectExclusionZone)
-                    return true;
-
-                static uint S(uint l, uint r)
-                {
-                    return l < r ? r - l : l - r;
-                }
-            }
-            return false;
-        }
+        Redraw();
     }
 
     private void TryAddStarAt(DeviceImage image, double x, double y)
     {
         if (TrackedStarUi.TryCreate(GuiderSettings, image, x, y, out var result, out var failureReason))
         {
+            Console.WriteLine($"Added star at {x:F2} {y:F2}: {failureReason}");
             TrackedStars.Add(result);
-            _starListPanel.Children.Add(result.Control);
-            RedrawOverlay();
+            result.AddToGrid(_starListPanel);
+            Redraw();
         }
         else
         {
-            Console.WriteLine($"Failed to autoscan star at {x:F2} {y:F2}: {failureReason}");
+            Console.WriteLine($"Failed to add star at {x:F2} {y:F2}: {failureReason}");
         }
     }
 
@@ -551,27 +560,42 @@ internal sealed class Guider : IDisposable
         if (closest == null)
             return;
         TrackedStars.Remove(closest);
-        _starListPanel.Children.Remove(closest.Control);
-        RedrawOverlay();
+        closest.RemoveFromGrid(_starListPanel);
+        Redraw();
+    }
+
+    private void RemoveFailing()
+    {
+        var remove = TrackedStars.Where(s => !s.MostRecentIsValid).ToList();
+        foreach (var star in remove)
+        {
+            TrackedStars.Remove(star);
+            star.RemoveFromGrid(_starListPanel);
+        }
     }
 
     private void OnNewOffsetFeedThreaded(Double2 current)
     {
+        // TODO: go!
     }
 
-    private void OnNewOffsetFeed(Double2 current)
+    private void Redraw()
     {
-        _currentOffset = current;
-        _currentPixelOffsetLabel.Text = $"pixel offset: {current.X:F3}, {current.Y:F3}";
+        foreach (var trackedStar in TrackedStars)
+        {
+            trackedStar.UpdateMainThread();
+        }
+        _guiderOverlay?.InvalidateVisual();
+
+        _currentPixelOffsetLabel.Text = $"pixel offset: {_currentOffset.X:F3}, {_currentOffset.Y:F3}";
 
         if (Math.Abs(_calibrationRa.X) + Math.Abs(_calibrationRa.Y) > 0.001 &&
             Math.Abs(_calibrationDec.X) + Math.Abs(_calibrationDec.Y) > 0.001)
         {
-            var (x, y) = CalibrationMatrix * current;
+            var (x, y) = CalibrationMatrix * _currentOffset;
             _currentSkyOffsetLabel.Text = $"offset: RA={Angle.FromDegrees(x / (60 * 60)).FormatDegrees()}, Dec={Angle.FromDegrees(y / (60 * 60)).FormatDegrees()}";
             if (_mount != null && _guidingEnabled.IsChecked == true)
             {
-                // TODO: go! (maybe threaded tho?)
                 return;
             }
         }
@@ -605,22 +629,16 @@ internal sealed class Guider : IDisposable
         {
             var offset = new Double2(diffX / count, diffY / count);
             OnNewOffsetFeedThreaded(offset);
-
             Dispatcher.UIThread.Post(() =>
             {
-                foreach (var trackedStar in TrackedStars)
-                {
-                    trackedStar.UpdateMainThread();
-                }
-                RedrawOverlay();
-                OnNewOffsetFeed(offset);
+                _currentOffset = offset;
+                Redraw();
             });
         }
-    }
-
-    private void RedrawOverlay()
-    {
-        _guiderOverlay?.InvalidateVisual();
+        else
+        {
+            Dispatcher.UIThread.Post(Redraw);
+        }
     }
 
     private void SelectCamera(CameraUiBag camera)
@@ -651,7 +669,7 @@ internal sealed class Guider : IDisposable
         if (_camera is { } c)
             c.Camera.MoveNext -= CameraOnMoveNext;
         foreach (var star in TrackedStars)
-            _starListPanel.Children.Remove(star.Control);
+            star.RemoveFromGrid(_starListPanel);
         TrackedStars.Clear();
         _camera = camera;
         _camera.Camera.MoveNext += CameraOnMoveNext;
@@ -700,8 +718,11 @@ internal class GuiderOverlay : Control
                 context.DrawLine(BluePen, new Point(reference.X - sizeRoot2, reference.Y + sizeRoot2), new Point(reference.X + sizeRoot2, reference.Y - sizeRoot2));
             }
             var searchBox = star.TrackedStar.SearchBox((uint)imageSize.Width, (uint)imageSize.Height);
-            var searchRect = new Rect(new Point(searchBox.minX, searchBox.minY) * imageToScreen, new Point(searchBox.maxX, searchBox.maxY) * imageToScreen);
+            var searchRect = new Rect(new Point(searchBox.minX - 0.5, searchBox.minY - 0.5) * imageToScreen, new Point(searchBox.maxX - 0.5, searchBox.maxY - 0.5) * imageToScreen);
             context.DrawRectangle(RedPen, searchRect);
+            var parabolaBox = star.TrackedStar.ParabolaBox;
+            var parabolaRect = new Rect(new Point(parabolaBox.minX - 0.5, parabolaBox.minY - 0.5) * imageToScreen, new Point(parabolaBox.maxX - 0.5, parabolaBox.maxY - 0.5) * imageToScreen);
+            context.DrawRectangle(RedPen, parabolaRect);
             var description = new FormattedText(star.Description, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, Typeface.Default, 12, RedBrush);
             context.DrawText(description, new Point(actual.X - description.Width / 2, actual.Y + size + 1));
         }

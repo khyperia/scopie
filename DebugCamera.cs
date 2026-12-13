@@ -2,9 +2,17 @@ using Avalonia;
 
 namespace Scopie;
 
-internal sealed class DebugCamera(DeviceImage[] debugImages) : PushEnumerable<DeviceImage>, ICamera
+internal sealed class DebugCamera : PushEnumerable<DeviceImage>, ICamera
 {
+    private readonly DeviceImage[] _debugImages;
+    private readonly Timer _timer;
     private int _currentIndex;
+
+    public DebugCamera(DeviceImage[] debugImages)
+    {
+        _debugImages = debugImages;
+        _timer = new Timer(TimerCallback, null, Timeout.Infinite, 1000);
+    }
 
     public void Dispose()
     {
@@ -20,7 +28,10 @@ internal sealed class DebugCamera(DeviceImage[] debugImages) : PushEnumerable<De
 
     public bool Exposing
     {
-        set { }
+        set
+        {
+            _timer.Change(value ? 0 : Timeout.Infinite, 1000);
+        }
     }
 
     public Task Init()
@@ -30,12 +41,12 @@ internal sealed class DebugCamera(DeviceImage[] debugImages) : PushEnumerable<De
 
     public Task<ChipInfo> GetChipInfoAsync()
     {
-        return Task.FromResult(new ChipInfo(debugImages[_currentIndex].Width, debugImages[_currentIndex].Height, debugImages[_currentIndex].Width, debugImages[_currentIndex].Height, 1.0, 1.0, (uint)debugImages[_currentIndex].Metadata.BitsPerPixel));
+        return Task.FromResult(new ChipInfo(_debugImages[_currentIndex].Width, _debugImages[_currentIndex].Height, _debugImages[_currentIndex].Width, _debugImages[_currentIndex].Height, 1.0, 1.0, (uint)_debugImages[_currentIndex].Metadata.BitsPerPixel));
     }
 
     public Task<EffectiveArea> GetEffectiveAreaAsync()
     {
-        return Task.FromResult(new EffectiveArea(0u, 0u, debugImages[_currentIndex].Width, debugImages[_currentIndex].Height));
+        return Task.FromResult(new EffectiveArea(0u, 0u, _debugImages[_currentIndex].Width, _debugImages[_currentIndex].Height));
     }
 
     public Task<string> GetFastReadoutStatusAsync()
@@ -72,14 +83,19 @@ internal sealed class DebugCamera(DeviceImage[] debugImages) : PushEnumerable<De
     {
     }
 
+    private void TimerCallback(object? state)
+    {
+        Push(1);
+    }
+
     public void Push(int n)
     {
         ThreadPool.QueueUserWorkItem(_ =>
         {
             for (var i = 0; i < n; i++)
             {
-                Push(debugImages[_currentIndex]);
-                _currentIndex = (_currentIndex + 1).Mod(debugImages.Length);
+                Push(_debugImages[_currentIndex]);
+                _currentIndex = (_currentIndex + 1).Mod(_debugImages.Length);
             }
         });
     }
