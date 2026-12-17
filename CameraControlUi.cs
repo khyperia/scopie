@@ -11,6 +11,7 @@ internal sealed class CameraControlUi(ICamera camera)
 {
     private readonly StackPanel _controlsStackPanel = new();
     private List<CameraControlValue> _cameraControls = [];
+    private readonly TextBlock _exposureRemaining = new();
 
     public static async Task<StackPanel> Create(ICamera camera, ImageProcessor imageProcessor, CroppableImage croppableImage)
     {
@@ -30,6 +31,7 @@ internal sealed class CameraControlUi(ICamera camera)
         stackPanel.Children.Add(new TextBlock { Text = $"bits/pixel: {bitsPerPixel}" });
         stackPanel.Children.Add(new TextBlock { Text = $"effective area: x={effectiveStartX} y={effectiveStartY} w={effectiveSizeX} h={effectiveSizeY}" });
         stackPanel.Children.Add(new TextBlock { Text = await camera.GetFastReadoutStatusAsync() });
+        stackPanel.Children.Add(self._exposureRemaining);
         stackPanel.Children.Add(Toggle("Exposing", v => camera.Exposing = v));
         if (camera is DebugCamera debugCamera)
         {
@@ -56,8 +58,9 @@ internal sealed class CameraControlUi(ICamera camera)
         return stackPanel;
     }
 
-    private void OnControlsUpdated(List<CameraControlValue> obj)
+    private void OnControlsUpdated(uint exposureRemaining, List<CameraControlValue> obj)
     {
+        _exposureRemaining.Text = $"exposure remaining: {exposureRemaining}";
         _cameraControls = obj;
         UpdateControls();
     }
@@ -84,9 +87,12 @@ internal sealed class CameraControlUi(ICamera camera)
 
         for (var i = 0; i < _cameraControls.Count; i++)
         {
+            var control = _cameraControls[i];
             var horiz = (StackPanel)_controlsStackPanel.Children[i];
             var label = (TextBlock)horiz.Children[0];
-            label.Text = _cameraControls[i].ToString();
+            var textBox = (TextBox)horiz.Children[1];
+            label.Text = control.CameraControl.Description;
+            textBox.PlaceholderText = control.Value;
         }
     }
 

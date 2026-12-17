@@ -11,7 +11,7 @@ internal sealed class DebugCamera : PushEnumerable<DeviceImage>, ICamera
     public DebugCamera(DeviceImage[] debugImages)
     {
         _debugImages = debugImages;
-        _timer = new Timer(TimerCallback, null, Timeout.Infinite, 1000);
+        _timer = new Timer(TimerCallback, null, Timeout.Infinite, 100);
     }
 
     public void Dispose()
@@ -20,7 +20,7 @@ internal sealed class DebugCamera : PushEnumerable<DeviceImage>, ICamera
 
     public ScanResult CameraId => new("debug", "debug");
 
-    public event Action<List<CameraControlValue>>? OnControlsUpdated
+    public event Action<uint, List<CameraControlValue>>? OnControlsUpdated
     {
         add { }
         remove { }
@@ -30,7 +30,7 @@ internal sealed class DebugCamera : PushEnumerable<DeviceImage>, ICamera
     {
         set
         {
-            _timer.Change(value ? 0 : Timeout.Infinite, 1000);
+            _timer.Change(value ? 0 : Timeout.Infinite, 100);
         }
     }
 

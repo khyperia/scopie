@@ -12,7 +12,7 @@ internal record struct EffectiveArea(uint EffectiveStartX, uint EffectiveStartY,
 internal interface ICamera : IPushEnumerable<DeviceImage>, IDisposable
 {
     ScanResult CameraId { get; }
-    event Action<List<CameraControlValue>>? OnControlsUpdated;
+    event Action<uint, List<CameraControlValue>>? OnControlsUpdated;
     bool Exposing { set; }
     Task Init();
     Task<ChipInfo> GetChipInfoAsync();
@@ -26,16 +26,18 @@ internal interface ICamera : IPushEnumerable<DeviceImage>, IDisposable
     void SetControl(CameraControl control, double value);
 }
 
-internal sealed class Camera(ScanResult cameraId) : PushEnumerable<DeviceImage>, ICamera
+internal sealed class Camera(ScanResult cameraId, StreamMode streamMode) : PushEnumerable<DeviceImage>, ICamera
 {
     public ScanResult CameraId => cameraId;
     private readonly Threadling _threadling = new(null);
     private readonly List<CameraControl> _cameraControls = [];
+    private CameraControl? _exposureCameraControl;
     private IntPtr _qhyHandle;
     private byte[]? _imgBuffer;
     private bool _exposing;
+    private bool _isCaptureActive;
 
-    public event Action<List<CameraControlValue>>? OnControlsUpdated;
+    public event Action<uint, List<CameraControlValue>>? OnControlsUpdated;
 
     static Camera()
     {
@@ -108,10 +110,10 @@ internal sealed class Camera(ScanResult cameraId) : PushEnumerable<DeviceImage>,
 
     private string GetFastReadoutStatus()
     {
-        var canFastReadout = IsQHYCCDControlAvailable(_qhyHandle, ControlId.ControlSpeed) == 0;
+        var canFastReadout = IsQHYCCDControlAvailable(_qhyHandle, ControlId.CONTROL_SPEED) == 0;
         if (canFastReadout)
         {
-            Check(GetQHYCCDParamMinMaxStep(_qhyHandle, ControlId.ControlSpeed, out var min, out var max, out var step));
+            Check(GetQHYCCDParamMinMaxStep(_qhyHandle, ControlId.CONTROL_SPEED, out var min, out var max, out var step));
             return $"camera supports fast readout at speeds: {min}-{max} (step={step})";
         }
 
@@ -130,32 +132,43 @@ internal sealed class Camera(ScanResult cameraId) : PushEnumerable<DeviceImage>,
     private void InitCamera(ScanResult camera)
     {
         _qhyHandle = OpenQHYCCD(camera.Id);
-        // 0 = single, 1 = live
-        Check(SetQHYCCDStreamMode(_qhyHandle, 0));
+        var streamModeInt = streamMode switch
+        {
+            StreamMode.Single => (byte)0,
+            StreamMode.Live => (byte)1,
+            _ => throw new ArgumentOutOfRangeException(nameof(streamMode)),
+        };
+        Check(SetQHYCCDStreamMode(_qhyHandle, streamModeInt));
         Check(InitQHYCCD(_qhyHandle));
 
-        if (IsQHYCCDControlAvailable(_qhyHandle, ControlId.CamSensorUlvoStatus) == 0)
+        if (IsQHYCCDControlAvailable(_qhyHandle, ControlId.CAM_Sensor_ULVO_Status) == 0)
         {
-            var status = GetQHYCCDParam(_qhyHandle, ControlId.CamSensorUlvoStatus);
+            var status = GetQHYCCDParam(_qhyHandle, ControlId.CAM_Sensor_ULVO_Status);
             if (status is not 2 and not 9)
                 throw new Exception($"CamSensorUlvoStatus = {status}");
         }
 
-        if (IsQHYCCDControlAvailable(_qhyHandle, ControlId.Cam16Bits) == 0)
+        if (IsQHYCCDControlAvailable(_qhyHandle, ControlId.CAM_16BITS) == 0)
             Check(SetQHYCCDBitsMode(_qhyHandle, 16));
 
         Check(SetQHYCCDBinMode(_qhyHandle, 1, 1));
         var memLength = GetQHYCCDMemLength(_qhyHandle);
         _imgBuffer = new byte[memLength];
 
-        var bayerType = IsQHYCCDControlAvailable(_qhyHandle, ControlId.CamColor);
+        var bayerType = IsQHYCCDControlAvailable(_qhyHandle, ControlId.CAM_COLOR);
         if (bayerType == 0)
             throw new Exception($"IsQHYCCDControlAvailable(CAM_COLOR) = {bayerType}");
 
         _cameraControls.Clear();
         foreach (var controlId in Enum.GetValues<ControlId>())
+        {
             if (CameraControl.TryGet(_qhyHandle, controlId, out var control))
+            {
                 _cameraControls.Add(control);
+                if (controlId == ControlId.CONTROL_EXPOSURE)
+                    _exposureCameraControl = control;
+            }
+        }
     }
 
     public Task<string> GetSdkVersionAsync()
@@ -233,32 +246,121 @@ internal sealed class Camera(ScanResult cameraId) : PushEnumerable<DeviceImage>,
 
     private IdleActionResult IdleAction()
     {
-        if (_exposing)
+        IdleActionResult sleepTime;
+        var exposureRemaining = GetQHYCCDExposureRemaining(_qhyHandle);
+        switch (streamMode)
         {
-            // TODO: Progress bar (GetQHYCCDExposureRemaining)
-            // GetQHYCCDExposureRemaining might return percentage, not time? (from google)
-            var image = ExposeSingle();
-            Push(image);
+            case StreamMode.Single:
+                if (_exposing)
+                {
+                    // TODO: Progress bar (GetQHYCCDExposureRemaining)
+                    // GetQHYCCDExposureRemaining might return percentage, not time? (from google)
+                    var image = ExposeSingle(ref exposureRemaining);
+                    if (image is { })
+                    {
+                        Push(image);
+                        sleepTime = IdleActionResult.LoopImmediately;
+                    }
+                    else if (_exposureCameraControl is { } exposure)
+                    {
+                        var exposureSeconds = exposure.Value;
+                        var secondsRemaining = exposureRemaining * exposureSeconds / 100;
+                        var sleepTimeSeconds = Math.Clamp(secondsRemaining - 0.01, 0.01, 1.0);
+                        sleepTime = IdleActionResult.WaitWithTimeout(TimeSpan.FromSeconds(sleepTimeSeconds));
+                    }
+                    else
+                    {
+                        sleepTime = IdleActionResult.WaitWithTimeout(TimeSpan.FromSeconds(1));
+                    }
+                }
+                else
+                {
+                    sleepTime = IdleActionResult.WaitWithTimeout(TimeSpan.FromSeconds(1));
+                }
+                break;
+            case StreamMode.Live:
+                if (_exposing != _isCaptureActive)
+                {
+                    if (_exposing)
+                        Check(BeginQHYCCDLive(_qhyHandle));
+                    else
+                        Check(StopQHYCCDLive(_qhyHandle));
+                    _isCaptureActive = _exposing;
+                }
+                if (_exposing)
+                {
+                    var image = ExposeLive();
+                    if (image is { })
+                    {
+                        Push(image);
+                    }
+                    sleepTime = IdleActionResult.LoopImmediately; // TODO
+                }
+                else
+                {
+                    sleepTime = IdleActionResult.WaitWithTimeout(TimeSpan.FromSeconds(1));
+                }
+                break;
+            default: throw new ArgumentOutOfRangeException(nameof(streamMode));
         }
 
-        List<CameraControlValue> values = new(_cameraControls.Count);
+        List<CameraControlValue> values = [with(_cameraControls.Count)];
         foreach (var control in _cameraControls)
             values.Add(new CameraControlValue(control));
-        Dispatcher.UIThread.Post(() => OnControlsUpdated?.Invoke(values));
+        Dispatcher.UIThread.Post(() => OnControlsUpdated?.Invoke(exposureRemaining, values));
 
-        return _exposing ? IdleActionResult.LoopImmediately : IdleActionResult.WaitWithTimeout(TimeSpan.FromSeconds(1));
+        return sleepTime;
     }
 
-    private DeviceImage ExposeSingle()
+    private DeviceImage? ExposeSingle(ref uint exposureRemaining)
     {
-        var expResult = ExpQHYCCDSingleFrame(_qhyHandle);
-        if (expResult != 0x2001)
+        if (!_isCaptureActive)
         {
-            Check(expResult);
-            // QHYCCD_READ_DIRECTLY
+            var expResult = ExpQHYCCDSingleFrame(_qhyHandle);
+            const int QHYCCD_READ_DIRECTLY = 0x2001;
+            if (expResult != QHYCCD_READ_DIRECTLY)
+                Check(expResult);
+
+            exposureRemaining = GetQHYCCDExposureRemaining(_qhyHandle);
+            _isCaptureActive = true;
         }
 
+        if (exposureRemaining != 0)
+        {
+            return null;
+        }
+
+        _isCaptureActive = false;
         Check(GetQHYCCDSingleFrame(_qhyHandle, out var width, out var height, out var bpp, out var channels, _imgBuffer ?? throw new InvalidOperationException()));
+
+        if (channels != 1)
+        {
+            throw new Exception($"Only single-channel images supported: channels={channels}");
+        }
+
+        if (bpp == 8)
+        {
+            var result = new byte[width * height];
+            Array.Copy(_imgBuffer, result, result.Length);
+            return new DeviceImage<byte>(result, width, height);
+        }
+
+        if (bpp == 16)
+        {
+            var result = new ushort[width * height];
+            Buffer.BlockCopy(_imgBuffer, 0, result, 0, result.Length * sizeof(ushort));
+            return new DeviceImage<ushort>(result, width, height);
+        }
+
+        throw new Exception($"Only 8 and 16bpp images supported: bpp={bpp}");
+    }
+
+    private DeviceImage? ExposeLive()
+    {
+        var resultCode = GetQHYCCDLiveFrame(_qhyHandle, out var width, out var height, out var bpp, out var channels, _imgBuffer ?? throw new InvalidOperationException());
+        if (resultCode == uint.MaxValue)
+            return null;
+        Check(resultCode);
         if (channels != 1)
         {
             throw new Exception($"Only single-channel images supported: channels={channels}");
@@ -286,3 +388,5 @@ internal sealed class Camera(ScanResult cameraId) : PushEnumerable<DeviceImage>,
         Try(_threadling.Do(() => control.Value = value));
     }
 }
+
+enum StreamMode { Single, Live }

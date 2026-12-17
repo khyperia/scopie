@@ -29,7 +29,7 @@ internal readonly struct CameraControl
         _qhyHandle = qhyHandle;
         _controlId = controlId;
         _hasMinMaxStep = GetQHYCCDParamMinMaxStep(qhyHandle, controlId, out _min, out _max, out _step) == 0;
-        if (_controlId == ControlId.ControlExposure)
+        if (_controlId == ControlId.CONTROL_EXPOSURE)
         {
             _min /= ExposureFactor;
             _max /= ExposureFactor;
@@ -42,30 +42,24 @@ internal readonly struct CameraControl
         get
         {
             var v = GetQHYCCDParam(_qhyHandle, _controlId);
-            if (_controlId == ControlId.ControlExposure)
+            if (_controlId == ControlId.CONTROL_EXPOSURE)
                 v /= ExposureFactor;
             return v;
         }
         set
         {
-            if (_controlId == ControlId.ControlExposure)
+            if (_controlId == ControlId.CONTROL_EXPOSURE)
                 value *= ExposureFactor;
             Check(SetQHYCCDParam(_qhyHandle, _controlId, value));
         }
     }
 
-    public string ToString(double value)
-    {
-        var v = value.Equals(uint.MaxValue) ? -1 : value;
-        return _hasMinMaxStep ? $"{_controlId} = {v} ({_min}-{_max} by {_step})" : $"{_controlId} = {value} (readonly)";
-    }
+    public string Description => _hasMinMaxStep ? $"{_controlId} ({_min}-{_max} by {_step})" : $"{_controlId} (readonly)";
 }
 
 internal readonly struct CameraControlValue(CameraControl cameraControl)
 {
     public CameraControl CameraControl => cameraControl;
-    
     private readonly double _value = cameraControl.Value;
-
-    public override string ToString() => cameraControl.ToString(_value);
+    public string Value => _value == uint.MaxValue ? "-1" : _value.ToString();
 }

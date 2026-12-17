@@ -14,6 +14,7 @@ internal sealed class Platesolver
 {
     private readonly Solver _solver;
     private readonly TextBlock _results;
+    private readonly TextBlock _extraResults;
     private readonly TextBlock _resultsAzAlt;
     private readonly StackPanel _copy;
     private (Angle ra, Angle dec)? _coords;
@@ -35,6 +36,9 @@ internal sealed class Platesolver
         stackPanel.Children.Add(platesolve);
         _results = new TextBlock { Text = "[platesolve results]", IsVisible = false };
         stackPanel.Children.Add(_results);
+        _extraResults = new TextBlock { Text = "[platesolve results]", IsVisible = false };
+        stackPanel.Children.Add(_extraResults);
+        _results.PointerPressed += (_, _) => { _extraResults.IsVisible = !_extraResults.IsVisible; };
         _resultsAzAlt = new TextBlock { Text = "[platesolve alt/az]", IsVisible = false };
         stackPanel.Children.Add(_resultsAzAlt);
         var copy = new Button { Content = "copy" };
@@ -115,6 +119,8 @@ internal sealed class Platesolver
         {
             _results.Text = "Failed to platesolve";
             _results.IsVisible = true;
+            _extraResults.Text = "Failed to platesolve";
+            _extraResults.IsVisible = false;
             _coords = null;
             _copy.IsVisible = false;
         }
@@ -122,9 +128,13 @@ internal sealed class Platesolver
         {
             var solution = result.Solution;
             var center = solution.PlateCenter;
+            var orientation = solution.Orientation;
+            var parity = solution.Parity;
+            var pixelScale = solution.PixelScale;
             var ra = Angle.FromDegrees(center.Ra);
             var dec = Angle.FromDegrees(center.Dec);
             _results.Text = $"result: {ra.FormatHours()}, {dec.FormatDegrees()}";
+            _extraResults.Text = $"orientation: {orientation:F2}°\nparity: {parity}\npixel scale: {pixelScale:F2}″";
             _results.IsVisible = true;
             _coords = (ra, dec);
             _copy.IsVisible = true;

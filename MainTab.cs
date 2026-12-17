@@ -55,7 +55,8 @@ internal sealed class MainTab
 
         foreach (var camera in cameras)
         {
-            AddCameraButton(camera.Model, () => new Camera(camera));
+            AddCameraButton(camera.Model, () => new Camera(camera, StreamMode.Single));
+            AddCameraButton(camera.Model + " (live)", () => new Camera(camera, StreamMode.Live));
         }
 
         if (cameras.Count == 0)

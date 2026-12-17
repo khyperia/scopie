@@ -18,6 +18,7 @@ internal sealed class GuiderSettings
     public double TrackedStarMaxShiftDistance = 10;
     public uint TrackedStarParabolaFitRadius = 2;
     public double TrackedStarSigmaRejection = 5;
+    public double ArcsecPerPixel = 6.2567;
 }
 
 internal sealed class TrackedStar(GuiderSettings guiderSettings, double initialX, double initialY)
@@ -292,10 +293,6 @@ internal sealed class Guider : IDisposable
     private readonly DockPanel _dockPanel = new();
     private readonly ToggleSwitch _guidingEnabled = new() { OnContent = "guiding enabled", OffContent = "guiding disabled" };
     private readonly TextBlock _currentPixelOffsetLabel = new() { Text = "pixel offset:" };
-    private readonly TextBlock _currentSkyOffsetLabel = new() { Text = "offset:" };
-    private readonly TextBlock _calibrationRaLabel = new() { Text = "RA: uncalibrated" };
-    private readonly TextBlock _calibrationDecLabel = new() { Text = "Dec: uncalibrated" };
-    private readonly TextBlock _calibrationMatrixLabel = new() { Text = "Calibration matrix" };
     public readonly GuiderSettings GuiderSettings = new();
     private readonly Grid _starListPanel = new() { ColumnSpacing = 5 };
     private readonly ToggleSwitch _addStarToggle = new() { OnContent = "Click to add star", OffContent = "Add star" };
@@ -306,10 +303,6 @@ internal sealed class Guider : IDisposable
     private Double2 _currentOffset;
 
     public readonly List<TrackedStarUi> TrackedStars = [];
-
-    // how many pixels moving one arcsecond in RA/Dec moves the image
-    private Double2 _calibrationRa;
-    private Double2 _calibrationDec;
 
     public TabItem Init()
     {
@@ -333,15 +326,6 @@ internal sealed class Guider : IDisposable
         stackPanel.Children.Add(DoubleNumberInput("VSlew RA", (rate, time) => DoVariableSlew(true, rate, time), ("arcsec/sec", "sec")));
         stackPanel.Children.Add(DoubleNumberInput("VSlew Dec", (rate, time) => DoVariableSlew(false, rate, time), ("arcsec/sec", "sec")));
         stackPanel.Children.Add(_currentPixelOffsetLabel);
-        stackPanel.Children.Add(_currentSkyOffsetLabel);
-        /*
-        stackPanel.Children.Add(DoubleNumberInput("Calibrate RA", (rate, time) => Calibrate(true, rate, time)));
-        stackPanel.Children.Add(DoubleNumberInput("Calibrate Dec", (rate, time) => Calibrate(false, rate, time)));
-        stackPanel.Children.Add(DoubleNumberInput("Calibrate both", CalibrateBoth));
-        */
-        stackPanel.Children.Add(_calibrationRaLabel);
-        stackPanel.Children.Add(_calibrationDecLabel);
-        stackPanel.Children.Add(_calibrationMatrixLabel);
         foreach (var field in GuiderSettings.GetType().GetFields())
         {
             var tb = new TextBlock { Text = $"{field.GetValue(GuiderSettings)}" };
@@ -405,80 +389,6 @@ internal sealed class Guider : IDisposable
         }
     }
 
-    /*
-    private async Task CalibrateBoth(double arcsecondsPerSecond, double seconds)
-    {
-        await Calibrate(true, arcsecondsPerSecond, seconds);
-        await Task.Delay(TimeSpan.FromSeconds(1));
-        await Calibrate(false, arcsecondsPerSecond, seconds);
-    }
-
-    private async Task Calibrate(bool ra, double arcsecondsPerSecond, double seconds)
-    {
-        if (_mount == null)
-            return;
-        using (await LockAsync())
-        {
-            // TODO: RA sensitivity adjustment based on current Dec
-            var start = _currentOffset;
-            await _mount.VariableSlewCommand(ra, arcsecondsPerSecond);
-            await Task.Delay(TimeSpan.FromSeconds(seconds));
-            await _mount.VariableSlewCommand(ra, 0);
-            await Task.Delay(TimeSpan.FromSeconds(1));
-            var finish = await WaitForNextOffset();
-            var arcseconds = arcsecondsPerSecond * seconds;
-            // pixels per arcsecond
-            var deltaX = (finish.X - start.X) / arcseconds;
-            var deltaY = (finish.Y - start.Y) / arcseconds;
-            var l = Math.Sqrt(deltaX * deltaX + deltaY * deltaY);
-            // deltaX /= l;
-            // deltaY /= l;
-            if (ra)
-            {
-                var theta = Math.Atan2(deltaY, deltaX);
-                _calibrationRa = new(deltaX, deltaY);
-                _calibrationRaLabel.Text = $"RA calibration: {1 / deltaX:F3}, {1 / deltaY:F3}, l={1 / l:F3} \u03B8={theta * (360 / Math.Tau):F3}";
-            }
-            else
-            {
-                var theta = Math.Atan2(-deltaX, deltaY); // rotate dec display by 90 degrees to align it with ra
-                _calibrationDec = new(deltaX, deltaY);
-                _calibrationDecLabel.Text = $"Dec calibration: {1 / deltaX:F3}, {1 / deltaY:F3}, l={1 / l:F3} \u03B8={theta * (360 / Math.Tau):F3}";
-            }
-            var matrix = CalibrationMatrix;
-            _calibrationMatrixLabel.Text = $"Calibration matrix:\n{matrix.A:F3}, {matrix.B:F3}\n{matrix.C:F3}, {matrix.D:F3}";
-            await _mount.VariableSlewCommand(ra, -arcsecondsPerSecond);
-            await Task.Delay(TimeSpan.FromSeconds(seconds));
-            await _mount.VariableSlewCommand(ra, 0);
-        }
-    }
-    */
-
-    private Matrix2x2 CalibrationMatrix
-    {
-        get
-        {
-            var mat = new Matrix2x2(_calibrationRa.X, _calibrationDec.X, _calibrationRa.Y, _calibrationDec.Y);
-            return mat.Inverse;
-        }
-    }
-
-    // private Task<(double x, double y)> WaitForNextOffset()
-    // {
-    //     if (_feeder is not { } feeder)
-    //         return Task.FromResult(_currentOffset);
-
-    //     TaskCompletionSource<(double x, double y)> tcs = new();
-    //     feeder.MoveNext += FeederOnMoveNext;
-    //     return tcs.Task;
-
-    //     void FeederOnMoveNext((double x, double y) obj)
-    //     {
-    //         feeder.MoveNext -= FeederOnMoveNext;
-    //         tcs.SetResult(obj);
-    //     }
-    // }
-
     private void SetReferenceFrame(bool enabled)
     {
         _currentOffset = default;
@@ -514,7 +424,6 @@ internal sealed class Guider : IDisposable
                 if (TrackedStarUi.TryCreate(GuiderSettings, image, x, y, out var result, out var failureReason))
                     if (stars.All(s => s.TrackedStar.ParabolaBox != result.TrackedStar.ParabolaBox))
                         stars.Add(result);
-        Console.WriteLine(stars[0].Sigma);
         stars.Sort((l, r) => r.Sigma.CompareTo(l.Sigma));
         if (stars.Count > numberOfStars)
             stars.RemoveRange(numberOfStars, stars.Count - numberOfStars);
@@ -576,6 +485,10 @@ internal sealed class Guider : IDisposable
 
     private void OnNewOffsetFeedThreaded(Double2 current)
     {
+        if (_guidingEnabled.IsChecked != true)
+        {
+            return;
+        }
         // TODO: go!
     }
 
@@ -586,21 +499,8 @@ internal sealed class Guider : IDisposable
             trackedStar.UpdateMainThread();
         }
         _guiderOverlay?.InvalidateVisual();
-
         _currentPixelOffsetLabel.Text = $"pixel offset: {_currentOffset.X:F3}, {_currentOffset.Y:F3}";
-
-        if (Math.Abs(_calibrationRa.X) + Math.Abs(_calibrationRa.Y) > 0.001 &&
-            Math.Abs(_calibrationDec.X) + Math.Abs(_calibrationDec.Y) > 0.001)
-        {
-            var (x, y) = CalibrationMatrix * _currentOffset;
-            _currentSkyOffsetLabel.Text = $"offset: RA={Angle.FromDegrees(x / (60 * 60)).FormatDegrees()}, Dec={Angle.FromDegrees(y / (60 * 60)).FormatDegrees()}";
-            if (_mount != null && _guidingEnabled.IsChecked == true)
-            {
-                return;
-            }
-        }
-
-        if (_guidingEnabled.IsChecked == true)
+        if (_mount == null && _guidingEnabled.IsChecked == true)
         {
             _guidingEnabled.IsChecked = false;
         }

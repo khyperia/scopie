@@ -1,0 +1,1 @@
+LD_LIBRARY_PATH=$(dirname $(readlink -f ~/.dotnet/tools/ClangSharpPInvokeGenerator)) ~/.dotnet/tools/ClangSharpPInvokeGenerator --file /usr/include/qhyccd.h -n Scopie --method-class-name LibQhy --library-path qhyccd -o LibQhy.cs --include-directory /usr/include --remap "void*=IntPtr" --generate helper-types file-scoped-namespaces
