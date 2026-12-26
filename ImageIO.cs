@@ -4,13 +4,13 @@ namespace Scopie;
 
 internal static class ImageIO
 {
-    public static void Save(DeviceImage image)
+    public static string Save(DeviceImage image)
     {
         switch (image)
         {
             case DeviceImage<ushort> image16:
                 {
-                    using var file = CreateFile();
+                    using var file = CreateFile(image.ImageMetadata.DownloadTime);
                     var imageInfo = new ImageInfo((int)image16.Width, (int)image16.Height, 16, alpha: false, grayscale: true, palette: false);
                     var writer = new PngWriter(file, imageInfo);
                     var line = new int[image16.Width];
@@ -23,11 +23,11 @@ internal static class ImageIO
                     }
                     writer.End();
                     Console.WriteLine($"Saved {file.Name}");
-                    break;
+                    return file.Name;
                 }
             case DeviceImage<byte> image8:
                 {
-                    using var file = CreateFile();
+                    using var file = CreateFile(image.ImageMetadata.DownloadTime);
                     var imageInfo = new ImageInfo((int)image8.Width, (int)image8.Height, 8, alpha: false, grayscale: true, palette: false);
                     var writer = new PngWriter(file, imageInfo);
                     var line = new byte[image8.Width];
@@ -39,7 +39,7 @@ internal static class ImageIO
                     }
                     writer.End();
                     Console.WriteLine($"Saved {file.Name}");
-                    break;
+                    return file.Name;
                 }
             default:
                 throw new Exception("Unsupported image type " + image.GetType());
@@ -51,6 +51,7 @@ internal static class ImageIO
         using var stream = File.OpenRead(filename);
         var reader = new PngReader(stream, filename);
         var info = reader.ImgInfo;
+        var meta = new DeviceImageMetadata(DateTime.Now);
         if (info.Alpha) throw new();
         if (!info.Greyscale) throw new();
         if (info.Channels != 1) throw new();
@@ -58,7 +59,7 @@ internal static class ImageIO
         {
             case 16:
                 {
-                    var result = new DeviceImage<ushort>(new ushort[info.Cols * info.Rows], (uint)info.Cols, (uint)info.Rows);
+                    var result = new DeviceImage<ushort>(new ushort[info.Cols * info.Rows], (uint)info.Cols, (uint)info.Rows, meta);
                     int[]? buffer = null;
                     for (var y = 0u; y < result.Height; y++)
                     {
@@ -72,7 +73,7 @@ internal static class ImageIO
                 }
             case 8:
                 {
-                    var result = new DeviceImage<byte>(new byte[info.Cols * info.Rows], (uint)info.Cols, (uint)info.Rows);
+                    var result = new DeviceImage<byte>(new byte[info.Cols * info.Rows], (uint)info.Cols, (uint)info.Rows, meta);
                     byte[]? buffer = null;
                     for (var y = 0u; y < result.Height; y++)
                     {
@@ -88,12 +89,11 @@ internal static class ImageIO
         }
     }
 
-    private static FileStream CreateFile()
+    private static FileStream CreateFile(DateTime now)
     {
         var desktop = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
         if (string.IsNullOrEmpty(desktop))
             desktop = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        var now = DateTime.Now;
         var folder = Path.Combine(desktop, $"{now.Year}_{now.Month}_{now.Day}");
         Directory.CreateDirectory(folder);
         var baseFilename = $"telescope.{now.Year}-{now.Month}-{now.Day}.{now.Hour}-{now.Minute}-{now.Second}";

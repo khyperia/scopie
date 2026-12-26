@@ -20,7 +20,9 @@ internal sealed class DebugCamera : PushEnumerable<DeviceImage>, ICamera
 
     public ScanResult CameraId => new("debug", "debug");
 
-    public event Action<uint, List<CameraControlValue>>? OnControlsUpdated
+    public event Action<bool, uint>? OnExposureRemainingUpdated;
+
+    public event Action<List<CameraControlValue>>? OnControlsUpdated
     {
         add { }
         remove { }

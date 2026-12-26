@@ -37,8 +37,6 @@ internal sealed class MainTab
         var cameras = startup ? [] : Camera.Scan();
         _connectButtons.Children.Clear();
 
-        _connectButtons.Children.Add(Button("Test tab", () => _tabs.Items.Add(TestTab.Create())));
-
         string DebugFile([CallerFilePath] string? s = null) => Path.Combine(Path.GetDirectoryName(s) ?? throw new(), "telescope.2019-11-21.19-39-54.png");
         var debugFile = DebugFile();
         if (File.Exists(debugFile))

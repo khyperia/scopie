@@ -595,9 +595,8 @@ internal class GuiderOverlay : Control
         ClipToBounds = true;
     }
 
-    private static readonly IBrush RedBrush = Brush.Parse("#ff0000");
-    private static readonly IPen RedPen = new Pen(Brush.Parse("#ff0000"));
-    private static readonly IPen BluePen = new Pen(Brush.Parse("#0000ff"));
+    private static readonly IPen RedPen = new Pen(Brushes.Red);
+    private static readonly IPen BluePen = new Pen(Brushes.Blue);
 
     public override void Render(DrawingContext context)
     {
@@ -623,7 +622,7 @@ internal class GuiderOverlay : Control
             var parabolaBox = star.TrackedStar.ParabolaBox;
             var parabolaRect = new Rect(new Point(parabolaBox.minX - 0.5, parabolaBox.minY - 0.5) * imageToScreen, new Point(parabolaBox.maxX - 0.5, parabolaBox.maxY - 0.5) * imageToScreen);
             context.DrawRectangle(RedPen, parabolaRect);
-            var description = new FormattedText(star.Description, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, Typeface.Default, 12, RedBrush);
+            var description = new FormattedText(star.Description, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, Typeface.Default, 12, Brushes.Red);
             context.DrawText(description, new Point(actual.X - description.Width / 2, actual.Y + size + 1));
         }
     }

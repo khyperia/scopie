@@ -112,7 +112,7 @@ internal sealed class ImageProcessor(IPushEnumerable<DeviceImage> input) : PushP
         var mul = (float)ushort.MaxValue / buf.Length;
         for (var i = 0; i < copy.Length; i++)
             copy[indices[i]] = (ushort)(i * mul);
-        return new DeviceImage<ushort>(copy, deviceImage.Width, deviceImage.Height);
+        return new DeviceImage<ushort>(copy, deviceImage.Width, deviceImage.Height, deviceImage.ImageMetadata);
     }
 
     private static DeviceImage<byte> DoSortStretch(DeviceImage<byte> deviceImage)
@@ -127,6 +127,6 @@ internal sealed class ImageProcessor(IPushEnumerable<DeviceImage> input) : PushP
         var mul = (float)byte.MaxValue / buf.Length;
         for (var i = 0; i < copy.Length; i++)
             copy[indices[i]] = (byte)(i * mul);
-        return new DeviceImage<byte>(copy, deviceImage.Width, deviceImage.Height);
+        return new DeviceImage<byte>(copy, deviceImage.Width, deviceImage.Height, deviceImage.ImageMetadata);
     }
 }

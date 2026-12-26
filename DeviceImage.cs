@@ -2,7 +2,9 @@ using WatneyAstrometry.Core.Image;
 
 namespace Scopie;
 
-internal abstract record DeviceImage(uint Width, uint Height) : IImage
+internal readonly record struct DeviceImageMetadata(DateTime DownloadTime);
+
+internal abstract record DeviceImage(uint Width, uint Height, DeviceImageMetadata ImageMetadata) : IImage
 {
     public void Dispose()
     {
@@ -14,7 +16,7 @@ internal abstract record DeviceImage(uint Width, uint Height) : IImage
     public abstract Metadata Metadata { get; }
 }
 
-internal sealed record DeviceImage<T>(T[] Data, uint Width, uint Height) : DeviceImage(Width, Height) where T : unmanaged
+internal sealed record DeviceImage<T>(T[] Data, uint Width, uint Height, DeviceImageMetadata ImageMetadata) : DeviceImage(Width, Height, ImageMetadata) where T : unmanaged
 {
     public T this[uint x, uint y]
     {

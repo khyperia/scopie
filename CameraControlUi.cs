@@ -2,6 +2,8 @@ using System.Globalization;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Threading;
 using static Scopie.ExceptionReporter;
 using static Scopie.Ext;
 
@@ -11,7 +13,8 @@ internal sealed class CameraControlUi(ICamera camera)
 {
     private readonly StackPanel _controlsStackPanel = new();
     private List<CameraControlValue> _cameraControls = [];
-    private readonly TextBlock _exposureRemaining = new();
+    private ToggleSwitch? _saveToggle;
+    private readonly ProgressBar _exposureRemaining = new();
 
     public static async Task<StackPanel> Create(ICamera camera, ImageProcessor imageProcessor, CroppableImage croppableImage)
     {
@@ -39,7 +42,7 @@ internal sealed class CameraControlUi(ICamera camera)
             stackPanel.Children.Add(Button("Debug 100 expose", () => debugCamera.Push(100)));
         }
         // TODO: Save folder
-        stackPanel.Children.Add(Toggle("Save", self.SetSave));
+        stackPanel.Children.Add(self._saveToggle = Toggle("Save", self.SetSave));
         stackPanel.Children.Add(Toggle("Sort stretch", v => imageProcessor.SortStretch = v));
         stackPanel.Children.Add(Button("Reset crop", () =>
         {
@@ -48,8 +51,16 @@ internal sealed class CameraControlUi(ICamera camera)
         }));
         stackPanel.Children.Add(Button("Hardware crop", () => Try(camera.HardwareCrop(croppableImage.CurrentCrop))));
 
-        stackPanel.AttachedToLogicalTree += (_, _) => camera.OnControlsUpdated += self.OnControlsUpdated;
-        stackPanel.DetachedFromLogicalTree += (_, _) => camera.OnControlsUpdated -= self.OnControlsUpdated;
+        stackPanel.AttachedToLogicalTree += (_, _) =>
+        {
+            camera.OnExposureRemainingUpdated += self.OnExposureRemainingUpdated;
+            camera.OnControlsUpdated += self.OnControlsUpdated;
+        };
+        stackPanel.DetachedFromLogicalTree += (_, _) =>
+        {
+            camera.OnExposureRemainingUpdated -= self.OnExposureRemainingUpdated;
+            camera.OnControlsUpdated -= self.OnControlsUpdated;
+        };
 
         _ = new Platesolver(stackPanel, () => camera.Current);
 
@@ -58,9 +69,24 @@ internal sealed class CameraControlUi(ICamera camera)
         return stackPanel;
     }
 
-    private void OnControlsUpdated(uint exposureRemaining, List<CameraControlValue> obj)
+    private void OnExposureRemainingUpdated(bool isCaptureActive, uint exposureRemaining)
     {
-        _exposureRemaining.Text = $"exposure remaining: {exposureRemaining}";
+        if (!isCaptureActive && exposureRemaining == 0)
+        {
+            _exposureRemaining.ShowProgressText = false;
+            _exposureRemaining.Value = 0;
+            _exposureRemaining.Foreground = Brushes.Gray;
+        }
+        else
+        {
+            _exposureRemaining.ShowProgressText = true;
+            _exposureRemaining.Value = 100 - (int)exposureRemaining;
+            _exposureRemaining.Foreground = isCaptureActive ? Brushes.LightCoral : Brushes.Gray;
+        }
+    }
+
+    private void OnControlsUpdated(List<CameraControlValue> obj)
+    {
         _cameraControls = obj;
         UpdateControls();
     }
@@ -120,6 +146,18 @@ internal sealed class CameraControlUi(ICamera camera)
 
     private void OnCameraImage(DeviceImage image)
     {
-        Try(Task.Run(() => ImageIO.Save(image)));
+        Try(Task.Run(() =>
+        {
+            var filename = ImageIO.Save(image);
+            filename = Path.GetFileName(filename);
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (_saveToggle is { })
+                {
+                    _saveToggle.OnContent = $"Save - {filename}";
+                    _saveToggle.OffContent = $"Save - {filename}";
+                }
+            });
+        }));
     }
 }

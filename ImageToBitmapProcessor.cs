@@ -8,7 +8,9 @@ internal sealed class ImageToBitmapProcessor(IPushEnumerable<DeviceImage> input)
 {
     protected override void Process(DeviceImage item)
     {
+        var old = Current;
         Push(ToBitmap(item));
+        old?.Dispose();
     }
 
     private static Bitmap ToBitmap(DeviceImage image)

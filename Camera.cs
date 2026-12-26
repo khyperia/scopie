@@ -12,7 +12,8 @@ internal record struct EffectiveArea(uint EffectiveStartX, uint EffectiveStartY,
 internal interface ICamera : IPushEnumerable<DeviceImage>, IDisposable
 {
     ScanResult CameraId { get; }
-    event Action<uint, List<CameraControlValue>>? OnControlsUpdated;
+    event Action<bool, uint>? OnExposureRemainingUpdated;
+    event Action<List<CameraControlValue>>? OnControlsUpdated;
     bool Exposing { set; }
     Task Init();
     Task<ChipInfo> GetChipInfoAsync();
@@ -37,7 +38,8 @@ internal sealed class Camera(ScanResult cameraId, StreamMode streamMode) : PushE
     private bool _exposing;
     private bool _isCaptureActive;
 
-    public event Action<uint, List<CameraControlValue>>? OnControlsUpdated;
+    public event Action<bool, uint>? OnExposureRemainingUpdated;
+    public event Action<List<CameraControlValue>>? OnControlsUpdated;
 
     static Camera()
     {
@@ -251,7 +253,7 @@ internal sealed class Camera(ScanResult cameraId, StreamMode streamMode) : PushE
         switch (streamMode)
         {
             case StreamMode.Single:
-                if (_exposing)
+                if (_exposing || _isCaptureActive)
                 {
                     // TODO: Progress bar (GetQHYCCDExposureRemaining)
                     // GetQHYCCDExposureRemaining might return percentage, not time? (from google)
@@ -270,6 +272,7 @@ internal sealed class Camera(ScanResult cameraId, StreamMode streamMode) : PushE
                     }
                     else
                     {
+                        // must be debug camera
                         sleepTime = IdleActionResult.WaitWithTimeout(TimeSpan.FromSeconds(1));
                     }
                 }
@@ -293,8 +296,12 @@ internal sealed class Camera(ScanResult cameraId, StreamMode streamMode) : PushE
                     if (image is { })
                     {
                         Push(image);
+                        sleepTime = IdleActionResult.LoopImmediately; // TODO
                     }
-                    sleepTime = IdleActionResult.LoopImmediately; // TODO
+                    else
+                    {
+                        sleepTime = IdleActionResult.WaitWithTimeout(TimeSpan.FromSeconds(0.1)); // TODO
+                    }
                 }
                 else
                 {
@@ -306,15 +313,22 @@ internal sealed class Camera(ScanResult cameraId, StreamMode streamMode) : PushE
 
         List<CameraControlValue> values = [with(_cameraControls.Count)];
         foreach (var control in _cameraControls)
+        {
             values.Add(new CameraControlValue(control));
-        Dispatcher.UIThread.Post(() => OnControlsUpdated?.Invoke(exposureRemaining, values));
+        }
+        var isCaptureActive = _isCaptureActive;
+        Dispatcher.UIThread.Post(() =>
+        {
+            OnExposureRemainingUpdated?.Invoke(isCaptureActive, exposureRemaining);
+            OnControlsUpdated?.Invoke(values);
+        });
 
         return sleepTime;
     }
 
     private DeviceImage? ExposeSingle(ref uint exposureRemaining)
     {
-        if (!_isCaptureActive)
+        void StartExpSingle(ref uint exposureRemaining)
         {
             var expResult = ExpQHYCCDSingleFrame(_qhyHandle);
             const int QHYCCD_READ_DIRECTLY = 0x2001;
@@ -325,13 +339,22 @@ internal sealed class Camera(ScanResult cameraId, StreamMode streamMode) : PushE
             _isCaptureActive = true;
         }
 
+        if (!_isCaptureActive)
+        {
+            StartExpSingle(ref exposureRemaining);
+        }
+
         if (exposureRemaining != 0)
         {
             return null;
         }
 
+        Dispatcher.UIThread.Post(() => OnExposureRemainingUpdated?.Invoke(true, 0));
+
         _isCaptureActive = false;
         Check(GetQHYCCDSingleFrame(_qhyHandle, out var width, out var height, out var bpp, out var channels, _imgBuffer ?? throw new InvalidOperationException()));
+
+        var meta = new DeviceImageMetadata(DateTime.Now);
 
         if (channels != 1)
         {
@@ -342,14 +365,18 @@ internal sealed class Camera(ScanResult cameraId, StreamMode streamMode) : PushE
         {
             var result = new byte[width * height];
             Array.Copy(_imgBuffer, result, result.Length);
-            return new DeviceImage<byte>(result, width, height);
+            if (_exposing)
+                StartExpSingle(ref exposureRemaining);
+            return new DeviceImage<byte>(result, width, height, meta);
         }
 
         if (bpp == 16)
         {
             var result = new ushort[width * height];
             Buffer.BlockCopy(_imgBuffer, 0, result, 0, result.Length * sizeof(ushort));
-            return new DeviceImage<ushort>(result, width, height);
+            if (_exposing)
+                StartExpSingle(ref exposureRemaining);
+            return new DeviceImage<ushort>(result, width, height, meta);
         }
 
         throw new Exception($"Only 8 and 16bpp images supported: bpp={bpp}");
@@ -361,6 +388,9 @@ internal sealed class Camera(ScanResult cameraId, StreamMode streamMode) : PushE
         if (resultCode == uint.MaxValue)
             return null;
         Check(resultCode);
+
+        var meta = new DeviceImageMetadata(DateTime.UtcNow);
+
         if (channels != 1)
         {
             throw new Exception($"Only single-channel images supported: channels={channels}");
@@ -370,14 +400,14 @@ internal sealed class Camera(ScanResult cameraId, StreamMode streamMode) : PushE
         {
             var result = new byte[width * height];
             Array.Copy(_imgBuffer, result, result.Length);
-            return new DeviceImage<byte>(result, width, height);
+            return new DeviceImage<byte>(result, width, height, meta);
         }
 
         if (bpp == 16)
         {
             var result = new ushort[width * height];
             Buffer.BlockCopy(_imgBuffer, 0, result, 0, result.Length * sizeof(ushort));
-            return new DeviceImage<ushort>(result, width, height);
+            return new DeviceImage<ushort>(result, width, height, meta);
         }
 
         throw new Exception($"Only 8 and 16bpp images supported: bpp={bpp}");

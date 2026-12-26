@@ -9,7 +9,6 @@ namespace Scopie;
 
 internal sealed class CroppableImage : Panel
 {
-    private static readonly IBrush Outline = Brush.Parse("#ff0000");
     private readonly Image _image = new() { Stretch = Stretch.Uniform, StretchDirection = StretchDirection.Both };
     private readonly CroppedBitmap _croppedBitmap = new();
     private readonly Rectangle _rectangle = new();
@@ -30,13 +29,8 @@ internal sealed class CroppableImage : Panel
         get => _croppedBitmap.Source;
         set
         {
-            if (_croppedBitmap.Source is { } oldSource)
-            {
-                if (value == null || oldSource.Size != value.Size)
-                    ResetCropInternal();
-                // if (oldSource is IDisposable disposable)
-                //     disposable.Dispose();
-            }
+            if (_croppedBitmap.Source is { } oldSource && (value == null || oldSource.Size != value.Size))
+                ResetCropInternal();
             _croppedBitmap.Source = value;
             _image.Source = _croppedBitmap;
             _image.InvalidateMeasure(); // dunno why needed
@@ -87,7 +81,7 @@ internal sealed class CroppableImage : Panel
         {
             var rect = DragRect;
             _rectangle.Arrange(new Rect(rect.Position + bounds.Position, rect.Size));
-            _rectangle.Stroke = Outline;
+            _rectangle.Stroke = Brushes.Red;
             _rectangle.StrokeThickness = 1;
         }
         else

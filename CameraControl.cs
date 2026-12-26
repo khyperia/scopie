@@ -12,9 +12,15 @@ internal readonly struct CameraControl
     private readonly double _max;
     private readonly double _step;
 
+    // these take thousands of times slower than other controls to fetch. also i don't care about them. ignore them.
+    private static readonly ControlId[] SlowControls = [
+        ControlId.CONTROL_CFWPORT,
+        ControlId.CONTROL_CFWSLOTSNUM,
+    ];
+
     public static bool TryGet(IntPtr qhyHandle, ControlId controlId, out CameraControl cameraControl)
     {
-        if (IsQHYCCDControlAvailable(qhyHandle, controlId) != 0)
+        if (Array.IndexOf(SlowControls, controlId) != -1 || IsQHYCCDControlAvailable(qhyHandle, controlId) != 0)
         {
             cameraControl = default;
             return false;
