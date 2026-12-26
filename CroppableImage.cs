@@ -7,6 +7,50 @@ using Avalonia.Media.Imaging;
 
 namespace Scopie;
 
+internal sealed class HistogramDisplay : Control
+{
+    public Histogram Histogram
+    {
+        get;
+        set
+        {
+            if (ReferenceEquals(field.Data, value.Data))
+                return;
+        }
+    }
+
+    public HistogramDisplay()
+    {
+        ClipToBounds = true;
+    }
+
+    private static readonly IPen RedPen = new Pen(Brushes.Red);
+
+    public override void Render(DrawingContext context)
+    {
+        base.Render(context);
+        if (Histogram.Data is null)
+            return;
+
+        var size = Bounds.Size;
+        Point? prev = null;
+        for (int i = 0; i < Histogram.Data.Length - 1; i++)
+        {
+            var yC = (double)i / (Histogram.Data.Length - 1);
+            var xC = Histogram.Data[i];
+            var yN = (double)(i + 1) / (Histogram.Data.Length - 1);
+            var xN = Histogram.Data[i + 1];
+            var derivative = (yN - yC) / (xN - xC);
+            var p1 = new Point(xC * size.Width, derivative * size.Height);
+            var p2 = new Point(xN * size.Width, derivative * size.Height);
+            if (prev is { } p)
+                context.DrawLine(RedPen, p, p1);
+            context.DrawLine(RedPen, p1, p2);
+            prev = p2;
+        }
+    }
+}
+
 internal sealed class CroppableImage : Panel
 {
     private readonly Image _image = new() { Stretch = Stretch.Uniform, StretchDirection = StretchDirection.Both };

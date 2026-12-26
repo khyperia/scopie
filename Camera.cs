@@ -9,9 +9,10 @@ internal record struct ScanResult(string Id, string Model);
 internal record struct ChipInfo(double ChipWidth, double ChipHeight, uint ImageWidth, uint ImageHeight, double PixelWidth, double PixelHeight, uint BitsPerPixel);
 internal record struct EffectiveArea(uint EffectiveStartX, uint EffectiveStartY, uint EffectiveSizeX, uint EffectiveSizeY);
 
-internal interface ICamera : IPushEnumerable<DeviceImage>, IDisposable
+internal interface ICamera : IDisposable
 {
     ScanResult CameraId { get; }
+    ImageProcessor ImageProcessor { get; }
     event Action<bool, uint>? OnExposureRemainingUpdated;
     event Action<List<CameraControlValue>>? OnControlsUpdated;
     bool Exposing { set; }
@@ -27,9 +28,13 @@ internal interface ICamera : IPushEnumerable<DeviceImage>, IDisposable
     void SetControl(CameraControl control, double value);
 }
 
-internal sealed class Camera(ScanResult cameraId, StreamMode streamMode) : PushEnumerable<DeviceImage>, ICamera
+internal sealed class Camera(ScanResult cameraId, StreamMode streamMode) : ICamera
 {
+    public static readonly List<Camera> AllCameras = [];
+    public static event Action? AllCamerasChanged;
+
     public ScanResult CameraId => cameraId;
+    public ImageProcessor ImageProcessor { get; } = new();
     private readonly Threadling _threadling = new(null);
     private readonly List<CameraControl> _cameraControls = [];
     private CameraControl? _exposureCameraControl;
@@ -54,6 +59,9 @@ internal sealed class Camera(ScanResult cameraId, StreamMode streamMode) : PushE
     public void Dispose()
     {
         _threadling.Dispose();
+        ImageProcessor.Dispose();
+        AllCameras.Remove(this);
+        AllCamerasChanged?.Invoke();
     }
 
     public static List<ScanResult> Scan()
@@ -81,6 +89,8 @@ internal sealed class Camera(ScanResult cameraId, StreamMode streamMode) : PushE
     {
         await _threadling.Do(() => InitCamera(cameraId));
         _threadling.IdleAction = IdleAction;
+        AllCameras.Add(this);
+        AllCamerasChanged?.Invoke();
     }
 
     public Task<ChipInfo> GetChipInfoAsync()
@@ -260,7 +270,7 @@ internal sealed class Camera(ScanResult cameraId, StreamMode streamMode) : PushE
                     var image = ExposeSingle(ref exposureRemaining);
                     if (image is { })
                     {
-                        Push(image);
+                        ImageProcessor.OnNewImage(image);
                         sleepTime = IdleActionResult.LoopImmediately;
                     }
                     else if (_exposureCameraControl is { } exposure)
@@ -295,7 +305,7 @@ internal sealed class Camera(ScanResult cameraId, StreamMode streamMode) : PushE
                     var image = ExposeLive();
                     if (image is { })
                     {
-                        Push(image);
+                        ImageProcessor.OnNewImage(image);
                         sleepTime = IdleActionResult.LoopImmediately; // TODO
                     }
                     else

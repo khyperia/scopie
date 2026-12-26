@@ -2,7 +2,7 @@ using Avalonia;
 
 namespace Scopie;
 
-internal sealed class DebugCamera : PushEnumerable<DeviceImage>, ICamera
+internal sealed class DebugCamera : ICamera
 {
     private readonly DeviceImage[] _debugImages;
     private readonly Timer _timer;
@@ -14,8 +14,11 @@ internal sealed class DebugCamera : PushEnumerable<DeviceImage>, ICamera
         _timer = new Timer(TimerCallback, null, Timeout.Infinite, 100);
     }
 
+    public ImageProcessor ImageProcessor { get; } = new();
+
     public void Dispose()
     {
+        ImageProcessor.Dispose();
     }
 
     public ScanResult CameraId => new("debug", "debug");
@@ -96,7 +99,7 @@ internal sealed class DebugCamera : PushEnumerable<DeviceImage>, ICamera
         {
             for (var i = 0; i < n; i++)
             {
-                Push(_debugImages[_currentIndex]);
+                ImageProcessor.OnNewImage(_debugImages[_currentIndex].WidthMetadata(new DeviceImageMetadata(DateTime.Now)));
                 _currentIndex = (_currentIndex + 1).Mod(_debugImages.Length);
             }
         });

@@ -75,13 +75,13 @@ internal sealed class TrackedStar(GuiderSettings guiderSettings, double initialX
 
     private static void MaxSearchBox(DeviceImage<ushort> image, double guessX, double guessY, double searchRadius, out (uint x, uint y) coords, out MeanStdev edge)
     {
-        var searchBox = BoxDouble(image.Width, image.Height, guessX, guessY, searchRadius);
+        var (minX, maxX, minY, maxY) = BoxDouble(image.Width, image.Height, guessX, guessY, searchRadius);
         edge = new MeanStdev();
         var value = ushort.MinValue;
         coords = (0, 0);
-        for (var y = searchBox.minY; y < searchBox.maxY; y++)
+        for (var y = minY; y < maxY; y++)
         {
-            for (var x = searchBox.minX; x < searchBox.maxX; x++)
+            for (var x = minX; x < maxX; x++)
             {
                 var v = image[x, y];
                 if (v > value)
@@ -89,7 +89,7 @@ internal sealed class TrackedStar(GuiderSettings guiderSettings, double initialX
                     value = v;
                     coords = (x, y);
                 }
-                if (x == searchBox.minX || x + 1 == searchBox.maxX || y == searchBox.minY || y + 1 == searchBox.maxY)
+                if (x == minX || x + 1 == maxX || y == minY || y + 1 == maxY)
                     edge.Feed(v);
             }
         }
@@ -174,10 +174,10 @@ internal sealed class TrackedStar(GuiderSettings guiderSettings, double initialX
     }
 }
 
-internal sealed class TrackedStarUi
+internal sealed class TrackedStarUi(TrackedStar trackedStar)
 {
     private readonly List<TextBlock> _textBlocks = [];
-    public readonly TrackedStar TrackedStar;
+    public readonly TrackedStar TrackedStar = trackedStar;
 
     public (double x, double y)? ReferencePosition;
 
@@ -185,13 +185,9 @@ internal sealed class TrackedStarUi
     public string? FailureReason;
     public double Sigma;
 
-    public TrackedStarUi(TrackedStar trackedStar)
-    {
-        TrackedStar = trackedStar;
-        // TODO: Add way to update the guess of tracked stars
-        // TODO: Button to temp disable
-        // TODO: Button to re-enable?
-    }
+    // TODO: Add way to update the guess of tracked stars
+    // TODO: Button to temp disable
+    // TODO: Button to re-enable?
 
     public void AddToGrid(Grid grid)
     {
@@ -298,7 +294,7 @@ internal sealed class Guider : IDisposable
     private readonly ToggleSwitch _addStarToggle = new() { OnContent = "Click to add star", OffContent = "Add star" };
     private readonly ToggleSwitch _removeStarToggle = new() { OnContent = "Click to remove star", OffContent = "Remove star" };
     private GuiderOverlay? _guiderOverlay;
-    private CameraUiBag? _camera;
+    private Camera? _camera;
     private Mount? _mount;
     private Double2 _currentOffset;
 
@@ -407,7 +403,7 @@ internal sealed class Guider : IDisposable
 
     private void Autoscan(int numberOfStars)
     {
-        if (_camera?.Camera.Current is DeviceImage<ushort> image)
+        if (_camera?.ImageProcessor.Raw is DeviceImage<ushort> image)
             Autoscan(image, numberOfStars);
     }
 
@@ -506,7 +502,7 @@ internal sealed class Guider : IDisposable
         }
     }
 
-    private void CameraOnMoveNext(DeviceImage image)
+    public void CameraOnMoveNext(DeviceImage image)
     {
         foreach (var trackedStar in TrackedStars)
         {
@@ -541,14 +537,14 @@ internal sealed class Guider : IDisposable
         }
     }
 
-    private void SelectCamera(CameraUiBag camera)
+    private void SelectCamera(Camera camera)
     {
         _dockPanel.Children.RemoveRange(1, _dockPanel.Children.Count - 1);
-        var croppableImage = BitmapDisplay.Create(camera.BitmapProcessor);
+        var croppableImage = camera.ImageProcessor.CreateDisplay();
         croppableImage.Children.Add(_guiderOverlay = new GuiderOverlay(this, croppableImage));
         croppableImage.AddHandler(InputElement.PointerPressedEvent, (_, args) =>
         {
-            if (_addStarToggle.IsChecked is true && camera.Camera.Current is { } current)
+            if (_addStarToggle.IsChecked is true && camera.ImageProcessor.Raw is { } current)
             {
                 args.Handled = true;
                 _addStarToggle.IsChecked = false;
@@ -567,18 +563,18 @@ internal sealed class Guider : IDisposable
         }, routes: RoutingStrategies.Tunnel);
         _dockPanel.Children.Add(croppableImage);
         if (_camera is { } c)
-            c.Camera.MoveNext -= CameraOnMoveNext;
+            c.ImageProcessor.RemoveGuider(this);
         foreach (var star in TrackedStars)
             star.RemoveFromGrid(_starListPanel);
         TrackedStars.Clear();
         _camera = camera;
-        _camera.Camera.MoveNext += CameraOnMoveNext;
+        camera.ImageProcessor.AddGuider(this);
     }
 
     public void Dispose()
     {
         if (_camera is { } camera)
-            camera.Camera.MoveNext -= CameraOnMoveNext;
+            camera.ImageProcessor.RemoveGuider(this);
         _semaphore.Dispose();
     }
 }
@@ -616,12 +612,16 @@ internal class GuiderOverlay : Control
                 context.DrawLine(BluePen, new Point(reference.X - sizeRoot2, reference.Y - sizeRoot2), new Point(reference.X + sizeRoot2, reference.Y + sizeRoot2));
                 context.DrawLine(BluePen, new Point(reference.X - sizeRoot2, reference.Y + sizeRoot2), new Point(reference.X + sizeRoot2, reference.Y - sizeRoot2));
             }
-            var searchBox = star.TrackedStar.SearchBox((uint)imageSize.Width, (uint)imageSize.Height);
-            var searchRect = new Rect(new Point(searchBox.minX - 0.5, searchBox.minY - 0.5) * imageToScreen, new Point(searchBox.maxX - 0.5, searchBox.maxY - 0.5) * imageToScreen);
-            context.DrawRectangle(RedPen, searchRect);
-            var parabolaBox = star.TrackedStar.ParabolaBox;
-            var parabolaRect = new Rect(new Point(parabolaBox.minX - 0.5, parabolaBox.minY - 0.5) * imageToScreen, new Point(parabolaBox.maxX - 0.5, parabolaBox.maxY - 0.5) * imageToScreen);
-            context.DrawRectangle(RedPen, parabolaRect);
+            {
+                var (minX, maxX, minY, maxY) = star.TrackedStar.SearchBox((uint)imageSize.Width, (uint)imageSize.Height);
+                var searchRect = new Rect(new Point(minX - 0.5, minY - 0.5) * imageToScreen, new Point(maxX - 0.5, maxY - 0.5) * imageToScreen);
+                context.DrawRectangle(RedPen, searchRect);
+            }
+            {
+                var (minX, maxX, minY, maxY) = star.TrackedStar.ParabolaBox;
+                var parabolaRect = new Rect(new Point(minX - 0.5, minY - 0.5) * imageToScreen, new Point(maxX - 0.5, maxY - 0.5) * imageToScreen);
+                context.DrawRectangle(RedPen, parabolaRect);
+            }
             var description = new FormattedText(star.Description, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, Typeface.Default, 12, Brushes.Red);
             context.DrawText(description, new Point(actual.X - description.Width / 2, actual.Y + size + 1));
         }

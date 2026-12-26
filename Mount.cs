@@ -15,7 +15,7 @@ internal sealed class Mount : IDisposable
     private readonly SerialPort _port;
     private readonly DockPanel _dockPanel = new();
     private Threadling? _threadling;
-    private CameraUiBag? _currentlyDisplaying;
+    private Camera? _currentlyDisplaying;
     private char _lastPointingState;
     private (Angle ra, Angle dec) _slewOffset;
 
@@ -114,7 +114,7 @@ internal sealed class Mount : IDisposable
         stackPanel.Children.Add(CameraSelector("view ", camera =>
         {
             _dockPanel.Children.RemoveRange(1, _dockPanel.Children.Count - 1);
-            _dockPanel.Children.Add(BitmapDisplay.Create(camera.BitmapProcessor));
+            _dockPanel.Children.Add(camera.ImageProcessor.CreateDisplay());
             _currentlyDisplaying = camera;
         }));
 
@@ -125,7 +125,7 @@ internal sealed class Mount : IDisposable
                     croppableImage.ResetCrop();
         }));
 
-        var platesolver = new Platesolver(stackPanel, () => _currentlyDisplaying?.Camera.Current);
+        var platesolver = new Platesolver(stackPanel, () => _currentlyDisplaying?.ImageProcessor.Raw);
 
         stackPanel.Children.Add(unadjustedMountAzAltOffset);
         stackPanel.Children.Add(tentativeNewPlatesolveOffset);

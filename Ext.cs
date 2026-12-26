@@ -200,25 +200,25 @@ internal static class Ext
         }
     }
 
-    public static StackPanel CameraSelector(string prefix, Action<CameraUiBag> onSelect)
+    public static StackPanel CameraSelector(string prefix, Action<Camera> onSelect)
     {
         var groupName = Guid.NewGuid().ToString();
-        CameraUiBag? mostRecentlySelected = null;
+        Camera? mostRecentlySelected = null;
         var stackPanel = new StackPanel();
         stackPanel.AttachedToLogicalTree += (_, _) =>
         {
             Refresh();
-            CameraUiBag.AllCamerasChanged += Refresh;
+            Camera.AllCamerasChanged += Refresh;
         };
-        stackPanel.DetachedFromLogicalTree += (_, _) => CameraUiBag.AllCamerasChanged -= Refresh;
+        stackPanel.DetachedFromLogicalTree += (_, _) => Camera.AllCamerasChanged -= Refresh;
         return stackPanel;
 
         void Refresh()
         {
             stackPanel.Children.Clear();
-            foreach (var camera in CameraUiBag.AllCameras)
+            foreach (var camera in Camera.AllCameras)
             {
-                var radio = new RadioButton { GroupName = groupName, Content = prefix + camera.Camera.CameraId.Id, IsChecked = camera == mostRecentlySelected };
+                var radio = new RadioButton { GroupName = groupName, Content = prefix + camera.CameraId.Id, IsChecked = camera == mostRecentlySelected };
                 radio.IsCheckedChanged += (_, _) =>
                 {
                     if (radio.IsChecked is true && mostRecentlySelected != camera)

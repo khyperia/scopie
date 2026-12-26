@@ -79,13 +79,13 @@ internal sealed class MainTab
             {
                 try
                 {
-                    var c = new CameraUiBag(create());
+                    var c = create();
                     Try(AddAsync(c, Do(c)));
 
-                    static async Task<TabItem> Do(CameraUiBag c)
+                    static async Task<TabItem> Do(ICamera c)
                     {
                         await c.Init();
-                        return await CameraTab.Create(c);
+                        return await CameraControlUi.Create(c);
                     }
                 }
                 catch (Exception e)

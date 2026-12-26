@@ -2,13 +2,19 @@ using WatneyAstrometry.Core.Image;
 
 namespace Scopie;
 
-internal readonly record struct DeviceImageMetadata(DateTime DownloadTime);
+internal readonly record struct DeviceImageMetadata(DateTime DownloadTime)
+{
+    private static ulong SequenceNumberCounter;
+    public readonly ulong SequenceNumber = Interlocked.Add(ref SequenceNumberCounter, 1);
+}
 
 internal abstract record DeviceImage(uint Width, uint Height, DeviceImageMetadata ImageMetadata) : IImage
 {
     public void Dispose()
     {
     }
+
+    internal abstract DeviceImage WidthMetadata(DeviceImageMetadata ImageMetadata);
 
     public abstract Stream PixelDataStream { get; }
     public abstract long PixelDataStreamOffset { get; }
@@ -18,6 +24,11 @@ internal abstract record DeviceImage(uint Width, uint Height, DeviceImageMetadat
 
 internal sealed record DeviceImage<T>(T[] Data, uint Width, uint Height, DeviceImageMetadata ImageMetadata) : DeviceImage(Width, Height, ImageMetadata) where T : unmanaged
 {
+    internal override DeviceImage WidthMetadata(DeviceImageMetadata m)
+    {
+        return new DeviceImage<T>(Data, Width, Height, m);
+    }
+
     public T this[uint x, uint y]
     {
         get => Data[y * Width + x];
