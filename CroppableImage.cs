@@ -14,7 +14,7 @@ internal sealed class CroppableImage : Panel
     private readonly Rectangle _rectangle = new();
 
     private Point? _pressed;
-    private Point _current;
+    private Point? _current;
 
     public CroppableImage()
     {
@@ -77,9 +77,8 @@ internal sealed class CroppableImage : Panel
     {
         _image.Arrange(new Rect(new Point(0, 0), finalSize));
         var bounds = _image.Bounds;
-        if (_pressed.HasValue)
+        if (DragRect is { } rect)
         {
-            var rect = DragRect;
             _rectangle.Arrange(new Rect(rect.Position + bounds.Position, rect.Size));
             _rectangle.Stroke = Brushes.Red;
             _rectangle.StrokeThickness = 1;
@@ -107,14 +106,14 @@ internal sealed class CroppableImage : Panel
         _image.InvalidateArrange(); // idk why needed
     }
 
-    private Rect DragRect
+    private Rect? DragRect
     {
         get
         {
-            if (_pressed is not { } pressed)
-                return new Rect(0, 0, 0, 0);
-            var min = new Point(Math.Min(pressed.X, _current.X), Math.Min(pressed.Y, _current.Y));
-            var max = new Point(Math.Max(pressed.X, _current.X), Math.Max(pressed.Y, _current.Y));
+            if (_pressed is not { } pressed || _current is not { } current)
+                return null;
+            var min = new Point(Math.Min(pressed.X, current.X), Math.Min(pressed.Y, current.Y));
+            var max = new Point(Math.Max(pressed.X, current.X), Math.Max(pressed.Y, current.Y));
             return new Rect(min, max);
         }
     }
@@ -128,11 +127,11 @@ internal sealed class CroppableImage : Panel
 
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {
-        if (_pressed.HasValue)
+        if (DragRect is { } dragRect && dragRect.Size != default)
         {
             var bitmapSize = _croppedBitmap.Size;
             var currentDisplaySize = _image.Bounds.Size;
-            var rect = DragRect / new Vector(currentDisplaySize.Width, currentDisplaySize.Height) * new Vector(bitmapSize.Width, bitmapSize.Height);
+            var rect = dragRect / new Vector(currentDisplaySize.Width, currentDisplaySize.Height) * new Vector(bitmapSize.Width, bitmapSize.Height);
             var currentPos = _croppedBitmap.SourceRect.Position;
             var pix = new PixelRect((int)Math.Round(rect.X) + currentPos.X, (int)Math.Round(rect.Y) + currentPos.Y, (int)Math.Round(rect.Width), (int)Math.Round(rect.Height));
             _croppedBitmap.SourceRect = pix;
@@ -155,47 +154,16 @@ internal sealed class CroppableImage : Panel
         }
         base.OnPointerMoved(e);
     }
-}
 
-internal sealed class HistogramDisplay : Control
-{
-    public Histogram Histogram
+    protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
     {
-        get;
-        set
+        base.OnPointerWheelChanged(e);
+        foreach (var child in Children)
         {
-            if (ReferenceEquals(field.Data, value.Data))
-                return;
-            field = value;
-            InvalidateVisual();
-        }
-    }
-
-    public HistogramDisplay()
-    {
-        ClipToBounds = true;
-    }
-
-    private static readonly IPen RedPen = new Pen(Brushes.Red);
-
-    public override void Render(DrawingContext context)
-    {
-        base.Render(context);
-        if (Histogram.Data is null)
-            return;
-        uint max = 0;
-        foreach (var x in Histogram.Data)
-            max = Math.Max(max, x);
-        var size = Bounds.Size;
-        for (int i = 0; i < Histogram.Data.Length - 1; i++)
-        {
-            var xC = (double)i / (Histogram.Data.Length - 1);
-            var yC = (double)Histogram.Data[i] / max;
-            var xN = (double)(i + 1) / (Histogram.Data.Length - 1);
-            var yN = (double)Histogram.Data[i + 1] / max;
-            var p1 = new Point(xC * size.Width, (1 - yC) * size.Height);
-            var p2 = new Point(xN * size.Width, (1 - yN) * size.Height);
-            context.DrawLine(RedPen, p1, p2);
+            if (child is HistogramDisplay histogramDisplay)
+            {
+                histogramDisplay.PointerWheelDoohickey(e);
+            }
         }
     }
 }

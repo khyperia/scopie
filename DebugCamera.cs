@@ -23,13 +23,9 @@ internal sealed class DebugCamera : ICamera
 
     public ScanResult CameraId => new("debug", "debug");
 
-    public event Action<bool, uint>? OnExposureRemainingUpdated;
+    public event Action<bool, uint>? OnExposureRemainingUpdated { add { } remove { } }
 
-    public event Action<List<CameraControlValue>>? OnControlsUpdated
-    {
-        add { }
-        remove { }
-    }
+    public event Action<List<CameraControlValue>>? OnControlsUpdated { add { } remove { } }
 
     public bool Exposing
     {
@@ -99,6 +95,7 @@ internal sealed class DebugCamera : ICamera
         {
             for (var i = 0; i < n; i++)
             {
+                Thread.Sleep(1);
                 ImageProcessor.OnNewImage(_debugImages[_currentIndex].WidthMetadata(new DeviceImageMetadata(DateTime.Now)));
                 _currentIndex = (_currentIndex + 1).Mod(_debugImages.Length);
             }

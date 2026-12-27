@@ -6,38 +6,42 @@ using static Scopie.ExceptionReporter;
 
 namespace Scopie;
 
-internal readonly record struct Histogram(uint[] Data);
-
-internal readonly record struct ProcessResult(DeviceImage Image, Histogram Histogram);
-
 internal sealed class ImageProcessor : IDisposable
 {
     private (ulong, bool)? _currentBitmap;
     private Bitmap? _bitmap;
-
-    private readonly SemaphoreSlim _semaphore = new(Math.Max(Environment.ProcessorCount - 1, 1));
+    private DeviceImage? _sortStretch;
+    private Histogram? _histogram;
 
     // threaded variables
     private readonly List<CroppableImage> _rendering = [];
     private readonly List<HistogramDisplay> _histograms = [];
     private readonly List<Guider> _guiders = [];
     public DeviceImage? Raw;
-    private ulong _mostRecentProcSubmission;
-    private ProcessResult? _processResult;
 
-    public void Dispose() => _semaphore.Dispose();
+    private readonly ThreadedSkippableProcessor<DeviceImage, DeviceImage> _sortStretcher;
+    private readonly ThreadedSkippableProcessor<DeviceImage, Histogram> _histogramer;
+
+    public ImageProcessor()
+    {
+        _sortStretcher = new ThreadedSkippableProcessor<DeviceImage, DeviceImage>(DoSortStretch, OnNewSortStretch);
+        _histogramer = new ThreadedSkippableProcessor<DeviceImage, Histogram>(DoHistogram, OnNewHistogram);
+    }
+
+    public void Dispose()
+    {
+        _sortStretcher.Dispose();
+        _histogramer.Dispose();
+    }
 
     public bool SortStretch
     {
         get;
         set
         {
-            lock (this)
-            {
-                field = value;
-                MaybeStartProcessing();
-            }
-            MaybeUiThread();
+            field = value;
+            MaybeStartProcessing();
+            SelectBitmap();
         }
     }
 
@@ -48,11 +52,14 @@ internal sealed class ImageProcessor : IDisposable
         {
             if (field == value)
                 return;
-            field = value;
-            if (value && Raw is { } raw)
+            lock (this)
             {
-                Try(Task.Run(() => ImageIO.Save(raw)));
-                // TODO: notification on done
+                field = value;
+                if (value && Raw is { } raw)
+                {
+                    Try(Task.Run(() => ImageIO.Save(raw)));
+                    // TODO: notification on done
+                }
             }
         }
     }
@@ -89,8 +96,8 @@ internal sealed class ImageProcessor : IDisposable
             {
                 _histograms.Add(histogramDisplay);
                 MaybeStartProcessing();
-                if (_processResult is { } r)
-                    histogramDisplay.Histogram = r.Histogram;
+                if (_histogram is { } histogram)
+                    histogramDisplay.Histogram = histogram;
             }
         };
         histogramDisplay.DetachedFromLogicalTree += (_, _) =>
@@ -114,7 +121,7 @@ internal sealed class ImageProcessor : IDisposable
             MaybeStartProcessing();
             if (!SortStretch)
             {
-                Dispatcher.UIThread.Post(MaybeUiThread);
+                Dispatcher.UIThread.Post(SelectBitmap);
             }
 
             foreach (var guider in _guiders)
@@ -126,69 +133,39 @@ internal sealed class ImageProcessor : IDisposable
 
     private void MaybeStartProcessing()
     {
-        if (Raw is not { } raw)
-            return;
-        if (_mostRecentProcSubmission >= raw.ImageMetadata.SequenceNumber)
-            return;
-        if (SortStretch && _rendering.Count > 0 || _histograms.Count > 0)
+        lock (this)
         {
-            _mostRecentProcSubmission = raw.ImageMetadata.SequenceNumber;
-            Try(Task.Run(() => Process(raw)));
+            if (Raw is not { } raw)
+                return;
+            if (SortStretch && _rendering.Count > 0)
+                _sortStretcher.Feed(raw, raw.ImageMetadata.SequenceNumber);
+            if (_histograms.Count > 0)
+                _histogramer.Feed(raw, raw.ImageMetadata.SequenceNumber);
         }
     }
 
-    private async Task Process(DeviceImage raw)
+    private void OnNewSortStretch(DeviceImage sortStretch)
     {
-        await _semaphore.WaitAsync().ConfigureAwait(false);
-        try
-        {
-            lock (this)
-            {
-                if (_mostRecentProcSubmission != raw.ImageMetadata.SequenceNumber)
-                {
-                    Console.WriteLine($"Skip image process before process (newer image in queue): {_mostRecentProcSubmission} != {raw.ImageMetadata.SequenceNumber}");
-                    return;
-                }
-                if (_processResult is { } r && r.Image.ImageMetadata.SequenceNumber > raw.ImageMetadata.SequenceNumber)
-                {
-                    Console.WriteLine($"Skip image process before process (newer image already processed): {r.Image.ImageMetadata.SequenceNumber} > {raw.ImageMetadata.SequenceNumber}");
-                    return;
-                }
-            }
-            Console.WriteLine($"starting processing {raw.ImageMetadata.SequenceNumber}, {raw.ImageMetadata.DownloadTime}");
-            var processResult = DoSortStretch(raw);
-            Console.WriteLine($"finished processing {raw.ImageMetadata.SequenceNumber}, {raw.ImageMetadata.DownloadTime}");
-            lock (this)
-            {
-                if (_processResult is { } r && r.Image.ImageMetadata.SequenceNumber > processResult.Image.ImageMetadata.SequenceNumber)
-                {
-                    Console.WriteLine($"Skip image process after process (newer image already processed): {r.Image.ImageMetadata.SequenceNumber} > {processResult.Image.ImageMetadata.SequenceNumber}");
-                    return;
-                }
-                _processResult = processResult;
-            }
-            Dispatcher.UIThread.Post(MaybeUiThread);
-        }
-        finally
-        {
-            _semaphore.Release();
-        }
+        _sortStretch = sortStretch;
+        SelectBitmap();
     }
 
-    private void MaybeUiThread()
+    private void OnNewHistogram(Histogram histogram)
+    {
+        _histogram = histogram;
+        foreach (var display in _histograms)
+            display.Histogram = histogram;
+    }
+
+    private void SelectBitmap()
     {
         bool sortStretch;
         DeviceImage? desiredImage;
-        Histogram? histogram;
         lock (this)
         {
             sortStretch = SortStretch;
-            desiredImage = sortStretch ? _processResult?.Image : Raw;
-            histogram = _processResult?.Histogram;
+            desiredImage = sortStretch ? _sortStretch : Raw;
         }
-        if (histogram is { } h)
-            foreach (var display in _histograms)
-                display.Histogram = h;
 
         if (desiredImage == null)
             return;
@@ -236,17 +213,38 @@ internal sealed class ImageProcessor : IDisposable
         }
     }
 
-    private static ProcessResult DoSortStretch(DeviceImage deviceImage)
+    private static Histogram DoHistogram(DeviceImage deviceImage) => deviceImage switch
     {
-        return deviceImage switch
-        {
-            DeviceImage<ushort> deviceImage16 => DoSortStretch(deviceImage16),
-            DeviceImage<byte> deviceImage8 => DoSortStretch(deviceImage8),
-            _ => throw new("nej"),
-        };
+        DeviceImage<ushort> deviceImage16 => DoHistogram(deviceImage16),
+        DeviceImage<byte> deviceImage8 => DoHistogram(deviceImage8),
+        _ => throw new("nej"),
+    };
+
+
+    private static Histogram DoHistogram(DeviceImage<ushort> deviceImage)
+    {
+        var histogram = new uint[4096];
+        foreach (var v in deviceImage.Data)
+            histogram[v >> 4]++;
+        return new Histogram(histogram);
     }
 
-    private static ProcessResult DoSortStretch(DeviceImage<ushort> deviceImage)
+    private static Histogram DoHistogram(DeviceImage<byte> deviceImage)
+    {
+        var histogram = new uint[256];
+        foreach (var v in deviceImage.Data)
+            histogram[v]++;
+        return new Histogram(histogram);
+    }
+
+    private static DeviceImage DoSortStretch(DeviceImage deviceImage) => deviceImage switch
+    {
+        DeviceImage<ushort> deviceImage16 => DoSortStretch(deviceImage16),
+        DeviceImage<byte> deviceImage8 => DoSortStretch(deviceImage8),
+        _ => throw new("nej"),
+    };
+
+    private static DeviceImage<ushort> DoSortStretch(DeviceImage<ushort> deviceImage)
     {
         var buf = deviceImage.Data;
         var copy = new ushort[buf.Length];
@@ -258,14 +256,10 @@ internal sealed class ImageProcessor : IDisposable
         var mul = (float)ushort.MaxValue / buf.Length;
         for (var i = 0; i < copy.Length; i++)
             copy[indices[i]] = (ushort)(i * mul);
-        var result = new DeviceImage<ushort>(copy, deviceImage.Width, deviceImage.Height, deviceImage.ImageMetadata);
-        uint[] histogram = new uint[4096];
-        foreach (var v in buf)
-            histogram[v >> 4]++;
-        return new(result, new Histogram(histogram));
+        return new DeviceImage<ushort>(copy, deviceImage.Width, deviceImage.Height, deviceImage.ImageMetadata);
     }
 
-    private static ProcessResult DoSortStretch(DeviceImage<byte> deviceImage)
+    private static DeviceImage<byte> DoSortStretch(DeviceImage<byte> deviceImage)
     {
         var buf = deviceImage.Data;
         var copy = new byte[buf.Length];
@@ -277,11 +271,7 @@ internal sealed class ImageProcessor : IDisposable
         var mul = (float)byte.MaxValue / buf.Length;
         for (var i = 0; i < copy.Length; i++)
             copy[indices[i]] = (byte)(i * mul);
-        var result = new DeviceImage<byte>(copy, deviceImage.Width, deviceImage.Height, deviceImage.ImageMetadata);
-        uint[] histogram = new uint[256];
-        foreach (var v in buf)
-            histogram[v]++;
-        return new(result, new Histogram(histogram));
+        return new DeviceImage<byte>(copy, deviceImage.Width, deviceImage.Height, deviceImage.ImageMetadata);
     }
 
     internal void AddGuider(Guider guider)
@@ -294,5 +284,58 @@ internal sealed class ImageProcessor : IDisposable
     {
         lock (this)
             _guiders.Remove(guider);
+    }
+}
+
+internal sealed class ThreadedSkippableProcessor<TIn, TOut>(Func<TIn, TOut> process, Action<TOut> uiThread) : IDisposable
+{
+    private readonly SemaphoreSlim _semaphore = new(Math.Max(Environment.ProcessorCount - 1, 1));
+
+    public void Dispose() => _semaphore.Dispose();
+
+    private ulong _latestInput;
+    private ulong _latestOutput;
+
+    private static bool BumpTo(ref ulong field, ulong to)
+    {
+        var current = Interlocked.Read(ref field);
+        while (true)
+        {
+            if (to <= current)
+                return false;
+            var cx = Interlocked.CompareExchange(ref field, to, current);
+            if (cx == current)
+                return true;
+            current = cx;
+        }
+    }
+
+    public void Feed(TIn input, ulong sequenceNumber)
+    {
+        if (!BumpTo(ref _latestInput, sequenceNumber))
+            return;
+        Try(Task.Run(async () =>
+        {
+            await _semaphore.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                if (Interlocked.Read(ref _latestInput) != sequenceNumber)
+                    return;
+                var output = process(input);
+                if (!BumpTo(ref _latestOutput, sequenceNumber))
+                    return;
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (Interlocked.Read(ref _latestOutput) != sequenceNumber)
+                        return;
+                    uiThread(output);
+                });
+            }
+            finally
+            {
+                _semaphore.Release();
+            }
+        }));
+
     }
 }
