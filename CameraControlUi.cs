@@ -43,6 +43,15 @@ internal sealed class CameraControlUi(ICamera camera)
         // TODO: Save folder
         stackPanel.Children.Add(Toggle("Save", v => camera.ImageProcessor.Save = v));
         stackPanel.Children.Add(Toggle("Sort stretch", v => camera.ImageProcessor.SortStretch = v));
+        stackPanel.Children.Add(Toggle("Histogram", v =>
+        {
+            if (v)
+                croppableImage.Children.Add(camera.ImageProcessor.CreateHistogram());
+            else
+                for (int i = croppableImage.Children.Count - 1; i >= 0; i--)
+                    if (croppableImage.Children[i] is HistogramDisplay)
+                        croppableImage.Children.RemoveAt(i);
+        }));
         stackPanel.Children.Add(Button("Reset crop", () =>
         {
             croppableImage.ResetCrop();

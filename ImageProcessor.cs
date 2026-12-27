@@ -6,7 +6,7 @@ using static Scopie.ExceptionReporter;
 
 namespace Scopie;
 
-internal readonly record struct Histogram(double[] Data);
+internal readonly record struct Histogram(uint[] Data);
 
 internal readonly record struct ProcessResult(DeviceImage Image, Histogram Histogram);
 
@@ -246,7 +246,6 @@ internal sealed class ImageProcessor : IDisposable
         };
     }
 
-    const int HIST_N = 256;
     private static ProcessResult DoSortStretch(DeviceImage<ushort> deviceImage)
     {
         var buf = deviceImage.Data;
@@ -256,16 +255,13 @@ internal sealed class ImageProcessor : IDisposable
         for (var i = 0; i < indices.Length; i++)
             indices[i] = i;
         Array.Sort(copy, indices);
-        double[] histogram = new double[HIST_N];
-        for (int i = 0; i < histogram.Length; i++)
-        {
-            var index = (ulong)i * (ulong)(buf.Length - 1) / (ulong)(histogram.Length - 1);
-            histogram[i] = (double)buf[index] * ushort.MaxValue / buf.Length;
-        }
         var mul = (float)ushort.MaxValue / buf.Length;
         for (var i = 0; i < copy.Length; i++)
             copy[indices[i]] = (ushort)(i * mul);
         var result = new DeviceImage<ushort>(copy, deviceImage.Width, deviceImage.Height, deviceImage.ImageMetadata);
+        uint[] histogram = new uint[4096];
+        foreach (var v in buf)
+            histogram[v >> 4]++;
         return new(result, new Histogram(histogram));
     }
 
@@ -278,16 +274,13 @@ internal sealed class ImageProcessor : IDisposable
         for (var i = 0; i < indices.Length; i++)
             indices[i] = i;
         Array.Sort(copy, indices);
-        double[] histogram = new double[HIST_N];
-        for (int i = 0; i < histogram.Length; i++)
-        {
-            var index = (ulong)i * (ulong)(buf.Length - 1) / (ulong)(histogram.Length - 1);
-            histogram[i] = (double)buf[index] * byte.MaxValue / buf.Length;
-        }
         var mul = (float)byte.MaxValue / buf.Length;
         for (var i = 0; i < copy.Length; i++)
             copy[indices[i]] = (byte)(i * mul);
         var result = new DeviceImage<byte>(copy, deviceImage.Width, deviceImage.Height, deviceImage.ImageMetadata);
+        uint[] histogram = new uint[256];
+        foreach (var v in buf)
+            histogram[v]++;
         return new(result, new Histogram(histogram));
     }
 
