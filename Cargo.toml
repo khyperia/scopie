@@ -1,14 +1,16 @@
 [package]
 name = "scopie"
 version = "0.1.0"
-authors = ["khyperia <khyperia@live.com>"]
-edition = "2018"
+authors = ["khyperia"]
+edition = "2024"
 
 [dependencies]
+env_logger = "*"
 anyhow = "*"
-dirs = "*"
+#dirs = "*"
 eframe = "*"
+egui_extras = { version = "*", features = ["all_loaders"] }
 png = "*"
-regex = "*"
+#regex = "*"
 serialport = "*"
-time = { version = "*", features = ["local-offset", "formatting", "macros"] }
+#time = { version = "*", features = ["local-offset", "formatting", "macros"] }

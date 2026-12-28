@@ -1,0 +1,1 @@
+bindgen /usr/include/qhyccd.h -o src/libqhyccd.rs --no-doc-comments --no-recursive-allowlist --allowlist-file /usr/include/qhyccd.h --allowlist-type '_?QHYCamMinMaxStepValue|CONTROL_ID' --rustified-enum CONTROL_ID --blocklist-function 'SetQHYCCDLogFunction|SetQHYCCDCallBack' -- -x c++
